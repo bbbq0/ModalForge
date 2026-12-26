@@ -9,7 +9,9 @@ struct LoadedPatch {
     B friction{0,0,0};
     float mu=0;
     int driveA=-1,driveB=-1;
-    float stiffness=0;
+    float stiffness=0,listen=1;
+    B deskStart{0,0,0};
+    float rollShare=0;
     double* residual=nullptr;
     B localA{0,0,0},localB{0,0,0},normal{0,0,0};
 };
@@ -227,21 +229,37 @@ static void rollingPatches(Sim& sim,const ContactState* state,PatchMap& patches)
             Wave h{};
             texture(h,a,ma,tr.a,x,radius);
             texture(h,b,mb,tr.b,y,radius,surface);
+            // Amplify quiet rolling pairs only on the synthesis path.
+            // Limit the extra gain when a hand presses down on the marble.
+            contact.listen=sim.script.rollingGain;
+            if(auto it=sim.script.pairGain.find(key);Bdy && it!=sim.script.pairGain.end()){
+                float weight=9.81f*std::min(A.mass,Bdy->mass);
+                contact.listen*=it->second.roll*std::min(1.f,weight/std::max(load,raw));
+            }
             auto attach=[&](Body& body,B pos,B normal,Kick& map){
                 MovingForce f;
                 f.end=coupling(body,pos,normal);
                 // Listening gain only. Do not rescale force or Bullet impulses.
-                for(double& v:f.end)v*=body.bank.gong?std::sqrt(body.mass):sim.script.rollingGain;
+                for(double& v:f.end)v*=body.bank.gong?std::sqrt(body.mass):contact.listen;
                 f.begin=tr.activity>0?map:f.end;
                 map=f.end;
                 body.forces.push_back(f);
             };
+            // The soundboard needs the force history in both coupling modes.
+            contact.driveA=int(A.forces.size());
+            contact.driveB=Bdy?int(Bdy->forces.size()):-1;
+            contact.normal=n;
+            if(b==-1 && sim.script.splitDesk){
+                contact.deskStart=tr.b;
+                // Translation without rotation is a slide. The orthogonal
+                // spin component carries the load along a rolling footprint.
+                float roll=sa.w.cross(contact.p-sa.c).cross(n).length();
+                contact.rollShare=std::clamp((roll-slip)/std::max(.012f,roll),0.f,1.f);
+            }
             if(sim.coupledModes){
-                contact.driveA=int(A.forces.size());
-                contact.driveB=Bdy?int(Bdy->forces.size()):-1;
                 contact.stiffness=float(K);
                 contact.residual=&tr.residual;
-                contact.localA=x;contact.localB=y;contact.normal=n;
+                contact.localA=x;contact.localB=y;
             }
             attach(A,x,na,tr.mapA);
             if(Bdy)attach(*Bdy,y,nb,tr.mapB);

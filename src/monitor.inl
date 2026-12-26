@@ -1,7 +1,21 @@
 scene::Sim* workshop=nullptr;
     int watch=-1,contactCount=0,impactTick=-1,sceneTick=0;
     double contactLoss=0;
-    bool muteTest=false;
+    bool muteTest=false,ultrasonic=false;
+    void inspectSpectrum(){
+        // Metadata for the shape viewer only. Never instantiate oscillators
+        // for the glass marble's out-of-band modes.
+        ultrasonic=bank.tones.empty() && file.filename()==L"ball.obj" && material==3 &&
+            model->lambda.size() && model->lambda[0]*ctl.mat.young/ctl.mat.density >
+            std::pow(2*pi*20000*ctl.length,2);
+        if(!ultrasonic)return;
+        response=false;solo=false;
+        for(int j=0;j<int(model->lambda.size()) && j<maxModes;j++){
+            double w=std::sqrt(model->lambda[j]*ctl.mat.young/ctl.mat.density)/ctl.length;
+            double a=.5*ctl.loss*(ctl.mat.alpha+ctl.mat.beta*w*w);
+            bank.tones.push_back({j,w/(2*pi),a,0,0,0,0,0,0});
+        }
+    }
     void applySolo(){
         if(live)live->isolate(solo?selected:-1);
         if(workshop){
@@ -23,6 +37,9 @@ scene::Sim* workshop=nullptr;
                 polys.clear();watch=id;file=b.spec.mesh;material=b.spec.material;grid=b.spec.grid;
                 ctl.mat=presets[material];ctl.length=b.spec.size;
                 bank=b.bank;bank.gong.reset();model=b.modes;
+                ctl.gain=b.spec.keyNote?scene::keyTrim:1.;
+                inspectSpectrum();
+                if(ultrasonic)sim.soloBody=sim.soloMode=-1;
                 selected=0;impactTick=-1;audition=false;
                 if(solo){sim.soloBody=id;sim.soloMode=0;}
             }

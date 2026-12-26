@@ -1,0 +1,36 @@
+duration 5
+split_desk
+desk_sound 1
+# Suspended wooden keys. The solver sizes each bar from its MIDI note.
+body C5 xylophone.obj Wood .48 32 0.335 .545 0.683 -90
+launch C5 0 90 0 0 0
+tune_key C5 72
+body D5 xylophone.obj Wood .48 32 0.455 .545 0.690 -90
+launch D5 0 90 0 0 0
+tune_key D5 74
+body E5 xylophone.obj Wood .48 32 0.575 .545 0.697 -90
+launch E5 0 90 0 0 0
+tune_key E5 76
+body F5 xylophone.obj Wood .48 32 0.695 .545 0.704 -90
+launch F5 0 90 0 0 0
+tune_key F5 77
+body G5 xylophone.obj Wood .48 32 0.815 .545 0.711 -90
+launch G5 0 90 0 0 0
+tune_key G5 79
+body A5 xylophone.obj Wood .48 32 0.935 .545 0.718 -90
+launch A5 0 90 0 0 0
+tune_key A5 81
+body B5 xylophone.obj Wood .48 32 1.055 .545 0.725 -90
+launch B5 0 90 0 0 0
+tune_key B5 83
+body C6 xylophone.obj Wood .48 32 1.175 .545 0.732 -90
+launch C6 0 90 0 0 0
+tune_key C6 84
+at 0.15 impulse C5 .52 .50 1 0 .09 0
+at 0.70 impulse D5 .52 .50 1 0 .09 0
+at 1.25 impulse E5 .52 .50 1 0 .09 0
+at 1.80 impulse F5 .52 .50 1 0 .09 0
+at 2.35 impulse G5 .52 .50 1 0 .09 0
+at 2.90 impulse A5 .52 .50 1 0 .09 0
+at 3.45 impulse B5 .52 .50 1 0 .09 0
+at 4.00 impulse C6 .52 .50 1 0 .09 0

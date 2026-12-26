@@ -5,5 +5,7 @@
 *.shell text
 *.bin binary
 *.png binary
+*.jpg binary
+*.mp4 binary
 *.wav binary
 vendor/** linguist-vendored

@@ -9,7 +9,9 @@
         {L"Flexible strip    /    Polymer",L"flex.obj",64,5},
         {L"Flat gong    /    Bronze",L"gong.obj",32,7},
         {L"56 cm shell    /    Bronze",L"bronze.shell",32,7},
-        {L"100 cm tam-tam    /    Bronze",L"tam-tam.shell",32,7}
+        {L"100 cm tam-tam    /    Bronze",L"tam-tam.shell",32,7},
+        {L"Xylophone blank    /    Wood",L"xylophone.obj",32,4},
+        {L"30 mm marble    /    Glass",L"ball.obj",10,3}
     };
     void choose(int index){
         if(workshop){

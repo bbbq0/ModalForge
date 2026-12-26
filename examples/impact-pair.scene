@@ -1,0 +1,8 @@
+# The first hit is wood against aluminum in midair, with a short offset for torque.
+duration 1.6
+split_desk
+desk_sound 1
+body wood bar.obj Wood .36 24 -.11 -.32 .73 6
+body metal bar.obj Aluminum .32 24 .06 .28 .73 -3
+launch wood 0 0 0 2.6 0
+launch metal 0 0 0 -1.6 0

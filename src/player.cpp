@@ -13,7 +13,7 @@ using namespace scene;
 using Clock=std::chrono::steady_clock;
 struct Options {
     fs::path root,file,wav,png,sequence,contacts,rolling,feedback,probe;
-    bool linearGong=false,quietDesk=false,tags=false,keys=true,full=false;
+    bool noAcceleration=false,linearGong=false,quietDesk=false,tags=false,keys=true,full=false;
     int gongModes=0;
     int fps=30,at=hz,coupled=8;
     bool legacy=false,scope=false,dry=false,pickup=false;
@@ -30,6 +30,7 @@ struct Options {
             if(opt==L"--tags")tags=true;
             else if(opt==L"--clean")keys=false;
             else if(opt==L"--fullscreen")full=true;
+            else if(opt==L"--no-acceleration")noAcceleration=true;
             else if(opt==L"--no-desk-sound")quietDesk=true;
             else if(opt==L"--linear-gong")linearGong=true;
             else if(opt==L"--gong-trace")probe=arg();
@@ -66,7 +67,7 @@ struct Options {
             else if(opt==L"--stereo")stereo=true;
             else if(opt==L"--test-live")smoke=true;
             else if(opt==L"--help"){
-                std::cout<<"ForgeScene [input.scene] [--render file.wav] [--contacts points.csv] [--rolling patches.csv] [--coupled | --one-way | --rigid-patches | --coupled-modes N] [--feedback reactions.csv] [--gong-modes 16..96] [--linear-gong] [--no-desk-sound] [--gong-trace modes.csv] [--tags] [--clean] [--fullscreen] [--acoustics] [--dry] [--pickup] [--wall Stone|Timber|Plaster|Drapes|Cave] [--tail seconds] [--legacy-audio] [--no-rolling] [--free-decay] [--snapshot file.png --at seconds] [--frames folder --fps 30] [--require-nvidia | --warp] [--stereo] [--test-live]\n";exit(0);
+                std::cout<<"ForgeScene [input.scene] [--render file.wav] [--contacts points.csv] [--rolling patches.csv] [--coupled | --one-way | --rigid-patches | --coupled-modes N] [--feedback reactions.csv] [--gong-modes 16..96] [--linear-gong] [--no-desk-sound] [--no-acceleration] [--gong-trace modes.csv] [--tags] [--clean] [--fullscreen] [--acoustics] [--dry] [--pickup] [--wall Stone|Timber|Plaster|Drapes|Cave] [--tail seconds] [--legacy-audio] [--no-rolling] [--free-decay] [--snapshot file.png --at seconds] [--frames folder --fps 30] [--require-nvidia | --warp] [--stereo] [--test-live]\n";exit(0);
             }else if(opt[0]!=L'-')file=opt;
             else throw std::runtime_error("Unknown argument");
         }
@@ -87,6 +88,7 @@ struct Stream {
     std::thread worker;
     std::atomic<bool> stop{false},failed{false};
     std::atomic<int> queued{0},nonzero{0};
+    std::atomic<long long> totalUs{0};
     std::atomic<int> slow{0},empty{0},maxUs{0};
     bool mute;
     explicit Stream(Sim& s,bool silent):sim(s),mute(silent){
@@ -99,6 +101,9 @@ struct Stream {
                 b.h.lpData=reinterpret_cast<char*>(b.pcm);b.h.dwBufferLength=sizeof(b.pcm);
                 if(waveOutPrepareHeader(wave,&b.h,sizeof(WAVEHDR)))throw std::runtime_error("waveOut preparation failed");
             }
+            // The first impacts are often the busiest part of a scene.
+            // Prime the normal queue before the device consumes block one.
+            if(waveOutPause(wave))throw std::runtime_error("Cannot prime audio output");
             worker=std::thread([this](){
                 SetThreadPriority(GetCurrentThread(),THREAD_PRIORITY_ABOVE_NORMAL);
                 try {
@@ -109,6 +114,7 @@ struct Stream {
                         sim.step(b.pcm);sim.step(b.pcm+frames*2);
                         if(mute){
                             int us=int(std::chrono::duration_cast<std::chrono::microseconds>(Clock::now()-start).count());
+                            totalUs+=us;
                             if(us>maxUs.load())maxUs=us;
                             if(us>8333)++slow;
                             if(queued>=depth && !(buffers[(queued.load()+depth-1)%depth].h.dwFlags&WHDR_INQUEUE))++empty;
@@ -119,7 +125,7 @@ struct Stream {
                             if(signal)++nonzero;
                         }
                         if(waveOutWrite(wave,&b.h,sizeof(WAVEHDR))){failed=true;break;}
-                        ++queued;
+                        if(++queued==depth && waveOutRestart(wave)){failed=true;break;}
                     }
                 }catch(...){failed=true;}
             });
@@ -160,7 +166,7 @@ LRESULT CALLBACK events(HWND h,UINT msg,WPARAM w,LPARAM l){
             w==VK_OEM_COMMA || w==VK_OEM_PERIOD){
             std::lock_guard guard(sim.mutex);
             if(w==VK_LEFT || w==VK_RIGHT)sim.walking=w==VK_RIGHT?1:-1;
-            if(w==VK_HOME){sim.walking=0;sim.desiredOrbit=sim.lookOffset=0;sim.listener.pitch=sim.script.listener.pitch;}
+            if(w==VK_HOME){sim.walking=0;sim.desiredOrbit=sim.lookOffset=0;sim.setPitch(sim.script.listener.pitch);}
             if(w==VK_OEM_COMMA || w==VK_OEM_PERIOD)sim.lookOffset+=w==VK_OEM_COMMA?-5.f:5.f;
             if(w=='I' && once)sim.tags=!sim.tags;
             if(w==VK_F1 && once)sim.keys=!sim.keys;
@@ -174,6 +180,10 @@ LRESULT CALLBACK events(HWND h,UINT msg,WPARAM w,LPARAM l){
                     for(auto& b:sim.bodies)if(b->bank.gong)b->synth->nonlinear=sim.script.nonlinear;
                 }else sim.malletImpulse=std::clamp(sim.malletImpulse*(w==VK_OEM_4?.70710678f:1.41421356f),.1f,6.f);
             }
+        }
+        if(w=='U' && once){
+            std::lock_guard guard(sim.mutex);
+            sim.script.acceleration=!sim.script.acceleration;
         }
         if(w=='D' && !(l&(1<<30)) && sim.field){
             std::lock_guard guard(sim.mutex);
@@ -195,15 +205,18 @@ LRESULT CALLBACK events(HWND h,UINT msg,WPARAM w,LPARAM l){
             {std::lock_guard guard(sim.mutex);before=sim.coupledModes;}
             sim.reset(true,before?0:8);
         }
+        if(w=='O' && once)sim.rollMarble();
         if(w=='P' && !(l&(1<<30)))sim.respin();
         if(w=='C' && !(l&(1<<30))){std::lock_guard guard(sim.mutex);sim.rim.visible=!sim.rim.visible;}
-        if(w>='1' && w<='9')sim.lift(int(w-'1'));
+        if(w>='1' && w<='8' && (GetKeyState(VK_SHIFT)&0x8000)){
+            if(once)sim.playKey(int(w-'1'));
+        }else if(w>='1' && w<='9')sim.lift(int(w-'1'));
         if(w==VK_SPACE && once){std::lock_guard guard(sim.mutex);sim.paused=!sim.paused;}
         if(w=='H' || (w>=VK_LEFT && w<=VK_DOWN)){
             std::lock_guard guard(sim.mutex);
             if(w=='H')sim.listener.headphones=!sim.listener.headphones;
             else{
-                sim.listener.pitch=std::clamp(sim.listener.pitch+(w==VK_UP?5.f:w==VK_DOWN?-5.f:0.f),-90.f,90.f);
+                sim.setPitch(sim.listener.pitch+(w==VK_UP?5.f:w==VK_DOWN?-5.f:0.f));
             }
         }
         return 0;
@@ -213,10 +226,11 @@ LRESULT CALLBACK events(HWND h,UINT msg,WPARAM w,LPARAM l){
         POINT pt{GET_X_LPARAM(l),GET_Y_LPARAM(l)};if(msg==WM_MOUSEWHEEL)ScreenToClient(h,&pt);
         RECT r;GetClientRect(h,&r);
         auto& g=*app->renderer;
-        int action=msg==WM_LBUTTONDOWN?1:msg==WM_RBUTTONDOWN?3:msg==WM_LBUTTONUP || msg==WM_CAPTURECHANGED?0:2;
+        int action=msg==WM_LBUTTONDOWN?1:msg==WM_RBUTTONDOWN?((w&MK_LBUTTON)?4:3):msg==WM_LBUTTONUP || msg==WM_CAPTURECHANGED?0:2;
         if(action==1)SetCapture(h);
         if(msg==WM_LBUTTONUP)ReleaseCapture();
         if(r.right && r.bottom)sim.pointer(g.eye(),g.ray(float(pt.x)/r.right,float(pt.y)/r.bottom),action,msg==WM_MOUSEWHEEL?GET_WHEEL_DELTA_WPARAM(w)/120.f:0,(w&MK_SHIFT)!=0);
+        if(action==4 && GetCapture()==h)ReleaseCapture();
         return 0;
     }
     return DefWindowProcW(h,msg,w,l);
@@ -238,8 +252,41 @@ static void play(const Options& opts,Sim& sim){
     if(!opts.smoke)ShowWindow(window,SW_SHOW);
     else {
         auto key=[&](WPARAM code){SendMessageW(window,WM_KEYDOWN,code,0);};
+        auto native=[&]{
+            renderer.draw(sim.snapshot());
+            RECT rc{};GetClientRect(window,&rc);
+            auto size=renderer.surfaceSize();
+            if(size.cx!=rc.right || size.cy!=rc.bottom)throw std::runtime_error("Renderer pixel size mismatch");
+            auto sceneSize=renderer.renderSize();
+            double k=std::min({1.,double(Renderer::maxWidth)/rc.right,double(Renderer::maxHeight)/rc.bottom});
+            if(sceneSize.cx!=std::lround(rc.right*k) || sceneSize.cy!=std::lround(rc.bottom*k))
+                throw std::runtime_error("Oversized or distorted render target");
+            std::cout<<"Display "<<size.cx<<" x "<<size.cy<<" | scene "<<sceneSize.cx<<" x "<<sceneSize.cy<<"\n";
+        };
+        native();B original=renderer.ray(.5f,.5f);
+        key(VK_UP);renderer.draw(sim.snapshot());
+        if(sim.script.listener.pitch<85 && renderer.ray(.5f,.5f).z()<=original.z())throw std::runtime_error("Tilt failed");
+        for(int direction:{VK_UP,VK_DOWN}){
+            for(int i=0;i<40;++i)key(direction);
+            auto stop=sim.snapshot();
+            key(direction);
+            if(stop.elevation!=sim.snapshot().elevation ||
+                stop.acoustics.head.pitch!=(direction==VK_UP?sim.camera.maxPitch:sim.camera.minPitch))
+                throw std::runtime_error("Pitch escaped the camera limits");
+            key(direction==VK_UP?VK_DOWN:VK_UP);
+            if(sim.snapshot().elevation==stop.elevation)throw std::runtime_error("Pitch dead zone");
+        }
+        std::cout<<"Pitch limits "<<sim.camera.minPitch<<" to "<<sim.camera.maxPitch<<" deg\n";
+        key(VK_HOME);
+        auto before=sim.snapshot();
+        for(auto code:{'F','D','N','C','U'})key(code);
+        auto after=sim.snapshot();
+        if((sim.field && (before.desk==after.desk || before.acoustics.room.radiation==after.acoustics.room.radiation))
+            || before.acceleration==after.acceleration || before.nonlinear==after.nonlinear || before.rim.visible==after.rim.visible)
+            throw std::runtime_error("Inspect workshop switches");
+        for(auto code:{'F','D','N','C','U'})key(code);
         key(VK_F11);if(!input.screen.full)throw std::runtime_error("Fullscreen failed");
-        key(VK_ESCAPE);if(input.screen.full)throw std::runtime_error("Restore failed");
+        native();key(VK_ESCAPE);native();if(input.screen.full)throw std::runtime_error("Restore failed");
         bool tags=sim.tags;key('I');if(sim.tags==tags)throw std::runtime_error("Tag toggle failed");key('I');
         float value=sim.malletImpulse;
         key(VK_OEM_4);if(sim.malletImpulse>=value)throw std::runtime_error("Impulse control failed");
@@ -259,11 +306,35 @@ static void play(const Options& opts,Sim& sim){
             double soft=strike(.4f),hard=strike(3.6f);
             if(!(soft>0 && hard>2*soft))throw std::runtime_error("Check bar strength");
             sim.malletImpulse=value;sim.reset(true);
-            std::cout<<"Right-click strength on bar checked\n";
+            B origin=sim.bodies[0]->spec.position+B(0,0,1);
+            sim.pointer(origin,B(0,0,-1),1);
+            if(!sim.snapshot().held)throw std::runtime_error("Grab failed");
+            sim.pointer(origin,B(0,0,-1),4);
+            auto velocity=sim.bodies[0]->rigid->getLinearVelocity();
+            if(sim.snapshot().held || velocity.z()<=0 || velocity.y()<=0)throw std::runtime_error("Throw failed");
+            sim.reset(true);
+            std::cout<<"Grab and throw checked. Right-click strength on bar checked\n";
         }
-        std::cout<<"Fullscreen, tags, orbit and impulse controls checked\n";
+        int index=0;
+        for(auto& item:sim.bodies)if(item->spec.keyNote){
+            for(size_t wall=1;wall<sim.walls.size();++wall)
+                if(item->rigid->checkCollideWith(sim.walls[wall].get()))
+                    throw std::runtime_error("Suspended key can hit a side rail");
+            sim.playKey(index++);
+            if(sim.selected!=item->rigid->getUserIndex() || std::abs(item->lastKick[0])<1.e-8)
+                throw std::runtime_error("Xylophone selection failed");
+        }
+        if(index){sim.reset(true);std::cout<<index<<" xylophone keys checked\n";}
+        if(sim.dish>=0 && sim.marble>=0){
+            key('O');
+            if(!sim.snapshot().marbleDelay)throw std::runtime_error("Marble release failed");
+            sim.reset(true);
+        }
+        if(opts.full){key(VK_F11);native();}
+        std::cout<<"Fullscreen, tilt, tags, F/D/N/C/U, orbit and impulse controls checked\n";
     }
     renderer.draw(sim.snapshot());
+    if(sim.field)sim.field->profile=opts.smoke;
     Stream stream(sim,opts.smoke);
     auto begin=Clock::now();int draws=0;
     for(;;){
@@ -274,14 +345,20 @@ static void play(const Options& opts,Sim& sim){
         }
         if(stream.failed)throw std::runtime_error("Live playback failed");
         renderer.draw(sim.snapshot());++draws;
-        if(IsIconic(window)||opts.smoke)Sleep(8);
+        if(IsIconic(window) || (opts.smoke && !opts.full))Sleep(8);
         if(opts.smoke){
             double elapsed=std::chrono::duration<double>(Clock::now()-begin).count();
             if(elapsed>=std::max(2.,sim.script.ticks/double(hz))){
                 double pace=stream.queued.load()/120./elapsed;
-                std::cout<<"Live test muted, draws "<<draws<<", audio pace "<<pace<<", nonzero blocks "<<stream.nonzero.load()<<"\n";
+                std::cout<<"Live test muted, draws "<<draws<<" ("<<draws/elapsed<<" fps), audio pace "<<pace<<", nonzero blocks "<<stream.nonzero.load()<<"\n";
                 std::cout<<"Audio buffers "<<stream.queued<<" | above 8.33 ms "<<stream.slow
-                    <<" | max us "<<stream.maxUs<<" | empty queue observations "<<stream.empty<<"\n";
+                    <<" | mean us "<<stream.totalUs.load()/double(std::max(1,stream.queued.load()))<<" | max us "<<stream.maxUs<<" | empty queue observations "<<stream.empty<<"\n";
+                if(sim.field){
+                    std::lock_guard guard(sim.mutex);
+                    std::cout<<"Acceleration projection us "<<sim.field->pulseUs<<" | active body blocks "
+                             <<sim.field->pulseBlocks<<" | us per audio buffer "
+                             <<sim.field->pulseUs/std::max(1,stream.queued.load())<<"\n";
+                }
                 if(stream.nonzero<1 || pace<.94 || pace>1.1)throw std::runtime_error("Check streaming timing or signal");
                 ui::toggleMonitor(window,sim,opts.root,true);
                 ui::closeMonitor();
@@ -387,9 +464,10 @@ static void offline(const Options& opts,Sim& sim){
     if(wav.is_open())wav.close();
     std::cout<<"ticks "<<ticks<<" | collision events "<<sim.collisions<<" | object pairs hit "<<sim.mutual
         <<" | peak "<<peak<<" | render seconds "<<std::chrono::duration<double>(Clock::now()-begin).count()<<"\n";
-    for(auto& b:sim.bodies)std::cout<<b->spec.name<<" contacts "<<b->contacts<<", external impulses "<<b->impulses<<"\n";
+    for(auto& b:sim.bodies)std::cout<<b->spec.name<<" contacts "<<b->contacts<<", external impulses "<<b->impulses<<", acceleration pulses "<<b->accelerationHits<<"\n";
 }
 int wmain(int argc,wchar_t** argv)try{
+    SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     CoInitializeEx(nullptr,COINIT_MULTITHREADED);
     Options opts(argc,argv);
     Script script(opts.file);script.listener.headphones=!opts.stereo;
@@ -398,6 +476,7 @@ int wmain(int argc,wchar_t** argv)try{
     if(opts.legacy && (opts.scope || opts.dry || opts.pickup || !opts.wall.empty()))
         throw std::runtime_error("Acoustic options require the current renderer");
     script.ticks+=int(std::round(opts.tail*hz));
+    if(opts.noAcceleration)script.acceleration=false;
     if(opts.quietDesk)script.deskSound=false;
     if(opts.gongModes)script.gongModes=opts.gongModes;
     script.nonlinear=!opts.linearGong;

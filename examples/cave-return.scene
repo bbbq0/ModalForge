@@ -1,0 +1,8 @@
+# One suspended wooden key. Leave time for the reflected sound to decay.
+duration 5
+pressure_gain 24
+room 12 9 6 Cave Timber Timber
+body C5 xylophone.obj Wood .48 32 .335 .545 .683 -90
+launch C5 0 90 0 0 0
+tune_key C5 72
+at .15 impulse C5 .52 .50 1 0 .09 0

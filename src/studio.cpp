@@ -89,6 +89,7 @@ struct App {
     }
     void audio(){
         live.reset();message=L"";
+        if(ultrasonic)return;
         if(!ready()){message=L"No audible modes. Try increasing the size.";return;}
         try{
             live=std::make_unique<Live>(bank,win==nullptr,drop?drop->track:nullptr,slow?8:1);
@@ -103,11 +104,12 @@ struct App {
         drop.reset();levels={};audition=false;shape.clear();
         bank=tune(*model,ctl);
         bank.gong.reset(); // Isolate the small-signal basis in the standalone inspector.
+        inspectSpectrum();
         if(selected>=int(bank.tones.size()))selected=0;
         setDrive(excite(*model,bank,hit));selectMode(selected);audio();
     }
     void dropStart(){
-        if(workshop)return;
+        if(workshop || ultrasonic)return;
         if(!ready()||pending.valid())return;
         try{
             if(!drop)drop=std::make_unique<Drop>(model,file,material,grid,ctl,bank);
@@ -151,7 +153,7 @@ struct App {
         return note;
     }
     void hear(){
-        if(!ready())return;
+        if(ultrasonic || !ready())return;
         dropEnd();
         if(workshop){
             {std::lock_guard guard(workshop->mutex);workshop->paused=true;}
@@ -165,7 +167,7 @@ struct App {
         audition=true;levels=note;response=false;freeze=false;phase=0;
     }
     void strike(){
-        if(!ready()||pending.valid())return;
+        if(!ready()||pending.valid() || (ultrasonic && !workshop))return;
         if(workshop){
             {std::lock_guard guard(workshop->mutex);workshop->paused=false;}
             workshop->tap(watch,hit);observe();return;
@@ -178,6 +180,7 @@ struct App {
         if(win)InvalidateRect(win,nullptr,FALSE);
     }
     void control(int id){
+        if(ultrasonic && (id==32 || id==33 || id==34))return;
         if(!ready()||pending.valid())return;
         if(workshop && id>=36 && id<100){workshopControl(id);return;}
         switch(id){
@@ -252,9 +255,17 @@ struct App {
                 double len=fresh->grid.sourceLength;
                 ctl.length=(len>=.001 && len<=100)?len:.5;
             }
+            if(incoming==file && incoming.filename()==L"ball.obj" && material!=nextMat){
+                if(nextMat==3)ctl.length=.030;
+                else if(material==3)ctl.length=fresh->grid.sourceLength;
+            }
             if(file!=incoming){
+                if(incoming.filename()==L"ball.obj" && nextMat==3)ctl.length=.030;
+                if(incoming.filename()==L"xylophone.obj")ctl.gain=scene::keyTrim;
+                else if(file.filename()==L"xylophone.obj")ctl.gain=1.;
                 selected=0;solo=false;
                 ctl.softness=fresh->gong?(incoming.filename()==L"tam-tam.shell"?1.:.38):.045;
+                if(incoming.filename()==L"xylophone.obj")ctl.softness=.38*ctl.length;
                 if(fresh->gong)pos=V(.65,.5,1);
             }
             file=incoming;model=std::move(fresh);grid=nextGrid?nextGrid:model->grid.dims.maxCoeff();material=nextMat;
@@ -275,7 +286,7 @@ struct App {
         of.lpstrDefExt=save?L"wav":L"obj";
         of.Flags=OFN_NOCHANGEDIR|OFN_PATHMUSTEXIST|(save?OFN_OVERWRITEPROMPT:OFN_FILEMUSTEXIST);
         if(save){
-            if(drop || workshop)return;
+            if(drop || workshop || ultrasonic)return;
             if(model && !bank.tones.empty() && GetSaveFileNameW(&of)){
                 if(_wcsicmp(fs::path(path).extension().c_str(),L".wav")){
                     MessageBoxW(win,L"Choose a .wav file.",L"Export",MB_ICONWARNING);return;
@@ -428,6 +439,12 @@ struct App {
                 for(int y=164;y<454 && !picked;y+=5)for(int x=42;x<765 && !picked;x+=6)picked=pick(float(x),float(y));
                 log<<file.filename().string()<<" "<<bank.tones.size()<<" modes pick "<<picked<<std::endl;
                 if(!picked)return 35;
+                if(file.filename()==L"xylophone.obj" && ctl.gain!=scene::keyTrim)return 38;
+                if(file.filename()==L"ball.obj" && material==3){
+                    control(32);
+                    log<<"Glass "<<bank.tones.front().hz<<" Hz, visual only "<<ultrasonic<<std::endl;
+                    if(!ultrasonic || live || bank.tones.front().hz<=20000)return 39;
+                }
                 if(i==9){
                     CLSID code{0x557cf406,0x1a04,0x11d3,{0x9a,0x73,0,0,0xf8,0x1e,0xf3,0x2e}};
                     if(bitmap.Save((root/L"build/test/catalog.png").c_str(),&code,nullptr)!=Ok)return 36;
@@ -511,9 +528,17 @@ void toggleMonitor(HWND owner,scene::Sim& sim,const fs::path& root,bool hidden){
     if(hidden){
         for(int j=0;j<int(sim.bodies.size());++j){
             monitor->choose(j);
+            if(sim.bodies[j]->bank.tones.empty()){
+                monitor->control(31);monitor->control(32);monitor->control(33);
+                if(!monitor->ready() || monitor->audition || monitor->solo || monitor->bank.tones.front().hz<20000)
+                    throw std::runtime_error("Ultrasonic inspector failed");
+            }
             if(monitor->watch!=j || monitor->model!=sim.bodies[j]->modes)throw std::runtime_error("Live object choice failed");
         }
-        monitor->choose(0);
+        int audible=0;
+        while(audible<int(sim.bodies.size()) && sim.bodies[audible]->bank.tones.empty())++audible;
+        if(audible==int(sim.bodies.size()))return;
+        monitor->choose(audible);
         monitor->control(31);monitor->control(33);
         monitor->observe();
         {
@@ -552,6 +577,7 @@ int run(HINSTANCE instance,PWSTR args,int show){
 }
 #ifndef WORKSHOP_VIEW
 int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR args,int show){
+    SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     Gdiplus::GdiplusStartupInput input;
     ULONG_PTR token;
     if(Gdiplus::GdiplusStartup(&token,&input,nullptr)!=Gdiplus::Ok)return 1;

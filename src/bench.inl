@@ -5,7 +5,7 @@ struct BenchFinish {
     double compliance,microns,width,loss;
 };
 constexpr BenchFinish stoneTop{.29f,.97f,.00035f,(1-.24*.24)/65e9,.16,.000062,.85};
-constexpr BenchFinish leatherTop{1.48f,.26f,.010f,(1-.42*.42)/160e6,15.,.000152,2.1};
+constexpr BenchFinish leatherTop{1.48f,.26f,.010f,(1-.42*.42)/160e6,15.,.000183,2.1};
 static const BenchFinish* top(bool split,int other,B pos){
     return split && other==-1?(pos.x()<0?&stoneTop:&leatherTop):nullptr;
 }

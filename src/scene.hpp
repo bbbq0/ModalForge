@@ -11,6 +11,8 @@ using namespace mf;
 using B=btVector3;
 constexpr int hz=240, frames=rate/hz;
 struct Box {B center,half;};
+// Fixed monitor trim for the wooden keys in the scene and modal inspector.
+inline constexpr double keyTrim=.32;
 struct Spec {
     std::string name;
     fs::path mesh;
@@ -20,8 +22,13 @@ struct Spec {
     float roll=0,pitch=0,verticalSpin=0,axialSpin=0;
     B velocity{0,0,0};
     bool dishBands=false,suspended=false,hoop=false;
+    int keyNote=0;
     float pinOffset=0;
-    B pin(float side)const{return B(.18f*side,.419f,pinOffset)*size;}
+    B pin(float side)const{
+        // Upper nodal line of the free-free bar. Two pins leave it free to swing.
+        if(keyNote)return B(-.276f,.056f*side,0)*size;
+        return B(.18f*side,.419f,pinOffset)*size;
+    }
 };
 struct Command {
     int time=0,object=-1;
@@ -61,14 +68,20 @@ struct AcousticView {
 };
 struct Sim;
 struct AcousticEngine {
+    // Set before starting the muted stream. Read under the simulation lock.
+    bool profile=false;
+    unsigned pulseBlocks=0;
+    double pulseUs=0;
     virtual ~AcousticEngine()=default;
     virtual void render(Sim&,float*)=0;
     virtual void resetDesk()=0;
-    virtual void deskImpulse(B,double,bool)=0;
+    virtual void deskForce(B,const float*)=0;
+    virtual void stoneRoll(B,B,const float*)=0;
+    virtual void deskImpulse(B,double,bool,double)=0;
 };
 std::shared_ptr<AcousticEngine> createEngine(const Sim&,const fs::path&);
 struct Script {
-    bool splitDesk=false,nonlinear=true,deskSound=false;
+    bool splitDesk=false,nonlinear=true,deskSound=false,acceleration=true;
     float lowHz=5;
     int gongModes=80;
     float gongFloor=5,malletMs=.38f;
@@ -77,6 +90,8 @@ struct Script {
     int ticks=0;
     float pressureGain=1;
     float rollingGain=12;
+    struct Monitor {float hit,roll;};
+    std::map<std::pair<int,int>,Monitor> pairGain;
     std::vector<Spec> objects;
     std::vector<Command> events;
     Script()=default;
@@ -90,6 +105,21 @@ struct Body {
     float mass;
     B center;
     bool sphere=false;
+    // Rigid acceleration is an acoustic output only. Freeze the contact pose
+    // for the short event and project the pulse separately along each ray.
+    B variance{0,0,0};
+    double volumeRadius=0,strikeWidth=0;
+    struct Pulse {
+        btMatrix3x3 inverse;
+        B velocity,spin;
+        double width2,scale;
+        int length,sample=0;
+    };
+    std::vector<Pulse> pulses;
+    int accelerationHits=0;
+    void accelerate(const btMatrix3x3& basis,B local,B impulse,double width);
+    void projectAcceleration(B direction,float* pressure)const;
+    void advancePulses();
     unsigned generation=0;
     Forces forces;
     std::vector<Box> boxes;
@@ -144,9 +174,12 @@ struct Snapshot {
     RimTrace rim;
     std::vector<btTransform> poses;
     std::vector<float> flash,levels;
+    std::vector<int> notes;
     std::vector<std::string> materials,names;
-    float orbit=0,strength=0;
-    bool tags=false,keys=true,desk=false,paused=false,headphones=true,twoWay=true;
+    float orbit=0,strength=0,elevation=0;
+    bool nonlinear=false,hasGong=false,hasMarble=false,held=false;
+    int marbleDelay=0;
+    bool tags=false,keys=true,desk=false,acceleration=true,paused=false,headphones=true,twoWay=true;
     int tick,selected;
 };
 struct ContactState {
@@ -187,6 +220,12 @@ struct Sim {
     AcousticView acoustics;
     RimTrace rim;
     Listener listener;
+    // Same camera stops for keyboard, scripted head motion and audio-only renders.
+    struct View {
+        B eye{0,-2.22f,1.58f},target{0,0,.285f};
+        float home=0,minPitch=0,maxPitch=0;
+    } camera;
+    void setPitch(float degrees);
     std::mutex mutex;
     btDefaultCollisionConfiguration config;
     btCollisionDispatcher dispatcher{&config};
@@ -210,7 +249,8 @@ struct Sim {
     float depth=1;
     int collisions=0,mutual=0;
     bool paused=false, scripted=true;
-    int gong=-1;
+    int gong=-1,marble=-1,dish=-1,marbleDelay=0;
+    void rollMarble();
     GongView meter;
     Synth::Probe probes[frames/8]{};
     double prior[5]{},crossing[5][6]{};
@@ -233,13 +273,15 @@ struct Sim {
     void step(int16_t* audio);
     void pointer(B eye,B dir,int action,float wheel=0,bool planar=false);
     void lift(int id);
+    void playKey(int index);
     void respin();
     void place(int id);
     void tap(int id,const Hit& hit);
     Snapshot snapshot();
 private:
     void command(const Command&);
-    void push(int id,B local,B impulse);
+    void releaseMarble();
+    void push(int id,B local,B impulse,bool strike=true);
     void sound(int id,B local,B direction,float strength,double width=0);
 };
 }

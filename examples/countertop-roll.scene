@@ -1,0 +1,8 @@
+# 30 mm glass on polished stone. Start in rolling contact without a drop.
+# The local Z axis is world X. 0.36 m/s = 0.015 m x 24 rad/s.
+duration 4
+split_desk
+desk_sound 1
+body marble ball.obj Glass .030 10 -.58 -.55 .015 0
+launch marble 0 90 0 .36 0
+spin marble 0 -24

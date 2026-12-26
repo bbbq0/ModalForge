@@ -11,13 +11,43 @@ launch hoop -90 0 1.06 0 0
 spin hoop 0 4.930233
 body bar bar.obj Wood 0.66 24 -0.33 -0.28 0.47 16
 body key bar.obj Aluminum 0.48 24 0.58 -0.35 0.64 -35
-body rim ring.obj Brass 0.31 24 0.85 0.43 0.83 0
-body plate plate.obj Ceramic 0.28 56 -0.90 -0.35 0.22 0
-launch plate 0 82 0 0 0
-spin plate 21 -2
+body rim ring.obj Brass 0.31 24 0.85 0.285 0.83 0
+body plate plate.obj Ceramic 0.38 56 -0.86 -0.38 0.29 0
+dish_bands plate
+launch plate 0 80 0 0 0
+spin plate 21 -1.0
 body gong tam-tam.shell Bronze 1.00 32 -0.765 0.59 0.675 0
 launch gong 90 0 0 0 0
 suspend gong
+# Suspended wooden keys. The solver sizes each bar from its MIDI note.
+body C5 xylophone.obj Wood .48 32 0.335 .545 0.683 -90
+launch C5 0 90 0 0 0
+tune_key C5 72
+body D5 xylophone.obj Wood .48 32 0.455 .545 0.690 -90
+launch D5 0 90 0 0 0
+tune_key D5 74
+body E5 xylophone.obj Wood .48 32 0.575 .545 0.697 -90
+launch E5 0 90 0 0 0
+tune_key E5 76
+body F5 xylophone.obj Wood .48 32 0.695 .545 0.704 -90
+launch F5 0 90 0 0 0
+tune_key F5 77
+body G5 xylophone.obj Wood .48 32 0.815 .545 0.711 -90
+launch G5 0 90 0 0 0
+tune_key G5 79
+body A5 xylophone.obj Wood .48 32 0.935 .545 0.718 -90
+launch A5 0 90 0 0 0
+tune_key A5 81
+body B5 xylophone.obj Wood .48 32 1.055 .545 0.725 -90
+launch B5 0 90 0 0 0
+tune_key B5 83
+body C6 xylophone.obj Wood .48 32 1.175 .545 0.732 -90
+launch C6 0 90 0 0 0
+tune_key C6 84
+body marble ball.obj Glass .030 10 .98 -.41 .0152 0
+# Listening gains on the small glass / ceramic contact only.
+pair_gain plate marble 9 1200
+at 5.50 roll
 # at seconds impulse id normalized_local_xyz world_impulse_xyz
 at 0.78 impulse gong 0.59 0.48 1 0 2.6 0
 at 1.20 impulse fork 0.94 0.12 1 2 -1 4.8

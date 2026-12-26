@@ -46,6 +46,7 @@
         }
         for(int j=-4;j<10;++j)for(int k=-1;k<=1;++k)
             box(B(k*.342f,1.492f,j*.16f),B(.169f,.145f,.078f),8);
+        fixtures.push_back({Source::Fire,B(0,1.23f,.29f),0});
         box(B(0,1.321f,.245f),B(.366f,.017f,.425f),11);
         box(B(0,1.20f,-.02f),B(.54f,.22f,.066f),8);
         arch(0,1.283f,.322f,.425f,.082f,.098f,8);
@@ -61,6 +62,7 @@
             for(int j=0;j<3;++j)box(B(.428f*side,1.26f,.061f+j*.107f),B(.077f,.122f,.052f),8);
             // Oak mullions, leaded glass, slate sills and woven wall hangings.
             float cx=1.37f*side;
+            fixtures.push_back({Source::Glass,B(cx,1.485f,.463f),0});
             box(B(cx,1.594f,.463f),B(.325f,.032f,.535f),12);
             for(int j=-2;j<=2;++j)
                 box(B(cx+j*.163f,1.539f,.464f),B(j%2?.011f:.018f,.023f,.55f),6);
@@ -84,7 +86,9 @@
                 float h=.067f+.039f*((j+(side>0?1:0))%3);
                 lathe(B(x,y,.936f),.034f,0,.009f,2);
                 lathe(B(x,y,.942f+h*.5f),.023f,0,h*.5f,14);
-                lathe(B(x,y,.968f+h),.009f,0,.02f,9);
+                B flame(x,y,.968f+h);
+                lathe(flame,.009f,0,.02f,9);
+                fixtures.push_back({Source::Wick,flame,0});
             }
             B keg(side*2.04f,1.22f,-.49f);
             lathe(keg,.305f,0,.446f,7);
@@ -92,7 +96,9 @@
             lathe(keg+B(0,0,.445f),.312f,.29f,.013f,6);
             lathe(keg+B(0,0,.46f),.081f,0,.014f,2);
             lathe(keg+B(0,0,.546f),.046f,0,.072f,14);
-            lathe(keg+B(0,0,.643f),.012f,0,.026f,9);
+            B flame=keg+B(0,0,.643f);
+            lathe(flame,.012f,0,.026f,9);
+            fixtures.push_back({Source::Wick,flame,0});
         }
         box(B(0,1.40f,1.19f),B(3.2f,.111f,.084f),7);
         for(int j=0;j<2;++j)box(B(0,1.28f,1.15f+.08f*j),B(3.2f,.01f,.01f),15);
@@ -110,6 +116,7 @@
         }
         for(float side:{-1.f,1.f}){
             float cx=side*1.37f;
+            fixtures.push_back({Source::Glass,B(cx,1.24f,.53f),1});
             box(B(cx,1.35f,.53f),B(.33f,.035f,.49f),12);
             for(int j=-2;j<=2;++j)box(B(cx+j*.165f,1.30f,.53f),B(.014f,.035f,.49f),7);
             for(int j=0;j<4;++j)box(B(cx,1.30f,.05f+j*.31f),B(.34f,.043f,.02f),7);

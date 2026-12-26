@@ -2,8 +2,37 @@ duration 2.5
 split_desk
 desk_sound 1
 body test bar.obj Aluminum 0.38 24 -0.62 -.32 .016 0
-at .40 grab test .5 .5 .5 -0.62 -.32 .011
-at .55 move -0.62 -.09 .009
-at .86 move -0.62 .12 .009
-at 1.12 move -0.62 .37 .009
-at 1.48 release
+# Lower the handle to counter the grab spring's gravity compensation.
+# The same smooth 69 cm stroke is sampled at 25 Hz on both surfaces.
+at .40 grab test .5 .5 .5 -0.62 -.32 -.026
+at 0.52 move -0.62 -0.31775 -.026
+at 0.56 move -0.62 -0.31121 -.026
+at 0.60 move -0.62 -0.30068 -.026
+at 0.64 move -0.62 -0.28647 -.026
+at 0.68 move -0.62 -0.26889 -.026
+at 0.72 move -0.62 -0.24824 -.026
+at 0.76 move -0.62 -0.22483 -.026
+at 0.80 move -0.62 -0.19897 -.026
+at 0.84 move -0.62 -0.17096 -.026
+at 0.88 move -0.62 -0.14111 -.026
+at 0.92 move -0.62 -0.10973 -.026
+at 0.96 move -0.62 -0.07712 -.026
+at 1.00 move -0.62 -0.04359 -.026
+at 1.04 move -0.62 -0.00945 -.026
+at 1.08 move -0.62 0.02500 -.026
+at 1.12 move -0.62 0.05945 -.026
+at 1.16 move -0.62 0.09359 -.026
+at 1.20 move -0.62 0.12712 -.026
+at 1.24 move -0.62 0.15973 -.026
+at 1.28 move -0.62 0.19111 -.026
+at 1.32 move -0.62 0.22096 -.026
+at 1.36 move -0.62 0.24897 -.026
+at 1.40 move -0.62 0.27483 -.026
+at 1.44 move -0.62 0.29824 -.026
+at 1.48 move -0.62 0.31889 -.026
+at 1.52 move -0.62 0.33647 -.026
+at 1.56 move -0.62 0.35068 -.026
+at 1.60 move -0.62 0.36121 -.026
+at 1.64 move -0.62 0.36775 -.026
+at 1.68 move -0.62 0.37000 -.026
+at 1.90 release

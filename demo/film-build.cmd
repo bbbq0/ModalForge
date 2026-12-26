@@ -1,0 +1,6 @@
+@echo off
+call "C:\Program Files\Microsoft Visual Studio\2022\Community\Common7\Tools\VsDevCmd.bat" -arch=x64 -no_logo
+if errorlevel 1 exit /b 1
+cl /nologo /EHsc /std:c++17 /MT /O2 /utf-8 /DNDEBUG /DNOMINMAX /DEIGEN_MPL2_ONLY /D_ENABLE_EXTENDED_ALIGNED_STORAGE /DUNICODE /D_UNICODE /Isrc /Ivendor\bullet3-3.25\src /Ivendor\eigen-3.4.0 build\film\capture.cpp /Fo:build\film\capture.obj /Fe:build\film\capture.exe build\Release\dynamics.lib build\Release\modal.lib build\BulletDynamics\Release\BulletDynamics.lib build\BulletCollision\Release\BulletCollision.lib build\LinearMath\Release\LinearMath.lib d3d11.lib d3dcompiler.lib dxgi.lib d2d1.lib dwrite.lib ole32.lib windowscodecs.lib user32.lib
+if errorlevel 1 exit /b 1
+cl /nologo /EHsc /std:c++17 /MT /O2 /utf-8 /DNDEBUG /DNOMINMAX /DEIGEN_MPL2_ONLY /D_ENABLE_EXTENDED_ALIGNED_STORAGE /DUNICODE /D_UNICODE /Isrc /Ivendor\bullet3-3.25\src /Ivendor\eigen-3.4.0 build\film\studio-fork.cpp /Fo:build\film\studio-fork.obj /Fe:build\film\studio-fork.exe build\Release\dynamics.lib build\Release\modal.lib build\BulletDynamics\Release\BulletDynamics.lib build\BulletCollision\Release\BulletCollision.lib build\LinearMath\Release\LinearMath.lib d3d11.lib d3dcompiler.lib dxgi.lib d2d1.lib dwrite.lib ole32.lib windowscodecs.lib user32.lib gdiplus.lib shell32.lib gdi32.lib comdlg32.lib winmm.lib /link /subsystem:windows

@@ -30,6 +30,12 @@ struct RimDisplay {
         using namespace D2D1;
         using P=D2D1_POINT_2F;
         constexpr unsigned gold=0xffbe57,sea=0x72ebd4,muted=0xb0c0c5,white=0xf1f5f5,night=0x0d171c;
+        // The artwork uses a 1280 x 720 layout. Rasterize it directly at
+        // the target resolution, keeping projected labels on the geometry.
+        auto pixels=draw->GetPixelSize();
+        float scaleUI=std::min(pixels.width/1280.f,pixels.height/720.f);
+        float vx=pixels.width/(2*scaleUI),vy=pixels.height/(2*scaleUI);
+        auto base=Matrix3x2F::Scale(scaleUI,scaleUI)*Matrix3x2F::Translation((vx-640)*scaleUI,0);
         auto color=[&](unsigned c,float a=1.f){ink->SetColor(ColorF(c,a));return ink.Get();};
         auto label=[&](float x,float y,const std::wstring& t,IDWriteTextFormat* f,unsigned c){
             draw->DrawText(t.c_str(),UINT(t.size()),f,RectF(x,y,x+260,y+28),color(c));
@@ -42,12 +48,12 @@ struct RimDisplay {
         };
         auto project=[&](B pos){
             XMVECTOR q=XMVector3TransformCoord(XMVectorSet(pos.x(),pos.y(),pos.z(),1),XMLoadFloat4x4(&camera));
-            return P{640.f*(1+XMVectorGetX(q)),360.f*(1-XMVectorGetY(q))};
+            return P{640.f+vx*XMVectorGetX(q),vy*(1-XMVectorGetY(q))};
         };
         draw->BeginDraw();
-        draw->SetTransform(Matrix3x2F::Identity());
+        draw->SetTransform(base);
         #include "workshop_overlay.inl"
-        if(s.keys)draw->SetTransform(Matrix3x2F::Scale(1,.923f)*Matrix3x2F::Translation(0,54));
+        if(s.keys)draw->SetTransform(Matrix3x2F::Scale(1,.897f)*Matrix3x2F::Translation(0,74)*base);
         if(s.acoustics.visible){
             const auto& a=s.acoustics;
             auto& room=a.room;
@@ -187,10 +193,10 @@ struct RimDisplay {
             txt(1009,635,L"I   Material tag     F11   Full screen",muted);
             txt(1009,660,L"R   Replay              M   Modes",muted);
         }
-        draw->SetTransform(Matrix3x2F::Identity());
+        draw->SetTransform(base);
         if(tr.id<0 || !tr.visible){ok(draw->EndDraw());return;}
         const bool close=s.poses.size()==1;
-        float left=close?994.f:1058.f,top=s.keys?66.f:24.f,w=1256-left,R=close?93.f:68.f;
+        float left=close?994.f:1058.f,top=s.keys?84.f:24.f,w=1256-left,R=close?93.f:68.f;
         P center{left+w*.5f,top+77+R};
         float bottom=center.y+R+94;
         auto local=[&](const RimSample& p){
@@ -219,6 +225,7 @@ struct RimDisplay {
         }
         draw->FillRoundedRectangle(RoundedRect(RectF(left,top,1256,bottom),13,13),color(night,.935f));
         label(left+18,top+13,L"Plate contact",title.Get(),white);
+        label(1197,top+16,L"C  Hide",captionFont.Get(),sea);
         label(left+18,top+39,L"Plate coordinates",captionFont.Get(),muted);
         circle(center,R,0x1b3039);
         ring(center,R,0x7ca9b8,1.3f);

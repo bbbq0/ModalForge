@@ -118,7 +118,7 @@ struct Side {
 // Project an isolated strike with a reciprocal Gaussian contact window.
 // Use the correction alone on Bullet, and the shared impulse once on the modes.
 static float impactExchange(Sim& sim,const ContactState* state,int a,int b,B p,B q,B n,
-                            float impulse,float closing){
+                            float impulse,float closing,double& duration){
     Body* A=a<0?nullptr:sim.bodies[a].get();
     Body* Bdy=b<0?nullptr:sim.bodies[b].get();
     B point=(p+q)*.5f;
@@ -127,7 +127,8 @@ static float impactExchange(Sim& sim,const ContactState* state,int a,int b,B p,B
              +(Bdy?Bdy->rigid->computeImpulseDenominator(point,n):0);
     if(wr<=0)return impulse;
     double H=(4./3)*contactModulus(A,Bdy,top(sim.script.splitDesk,std::min(a,b),a<0?p:q))*std::sqrt(effectiveRadius(A,x,Bdy,y));
-    double duration=2.94*std::pow(1.25/(wr*H),.4)*std::pow(double(closing),-.2);
+    duration=2.94*std::pow(1.25/(wr*H),.4)*std::pow(double(closing),-.2);
+    if(!sim.coupledModes || sim.rigidControl)return impulse;
     Mechanics ma,mb; Side u,v;
     if(A){ma.init(*A,sim.coupledModes);u.init(ma,state[a],x,point,&n,1,-1,1,duration*.19,true);}
     if(Bdy){mb.init(*Bdy,sim.coupledModes);v.init(mb,state[b],y,point,&n,-1,-1,1,duration*.19,true);}
@@ -157,7 +158,7 @@ struct ReactivePatch {
         point=(c.p+c.q)*.5f;
         basis[0]=drive>=0?c.normal:c.n;
         btPlaneSpace1(basis[0],basis[1],basis[2]);
-        double gain=drive>=0?sim.script.rollingGain:1.;
+        double gain=drive>=0?c.listen:1.;
         u.init(mech[a],state[a],x,point,basis,1,c.driveA,gain);
         if(Bdy)v.init(mech[b],state[b],y,point,basis,-1,c.driveB,gain);
         for(int i=0;i<3;++i)w[i]=u.inverseMass(i)+v.inverseMass(i);

@@ -1,0 +1,10 @@
+# A solid 30 mm marble rolling across a 380 mm ceramic dish.
+duration 4
+desk_sound 1
+body plate plate.obj Ceramic .38 56 0 0 .022 0
+dish_bands plate
+body marble ball.obj Glass .030 10 .085 0 .041 0
+# Listening gains on the small glass / ceramic contact only.
+pair_gain plate marble 9 650
+listener 0 -.48 .37 0 -35 .0875 .065
+at 0 roll

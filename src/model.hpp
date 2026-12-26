@@ -28,6 +28,9 @@ struct Grid {
     std::vector<V> nodes;
     std::vector<Cell> cells;
     std::vector<Face> faces;
+    // Bounds of small groups of voxel faces for moving contact queries.
+    struct FaceBin { V lo,hi; std::vector<int> indices; };
+    std::vector<FaceBin> bins;
 };
 struct Material {
     const char* name;

@@ -27,6 +27,7 @@ Script::Script(const fs::path& path){
         auto vec=[&](float low,float high){
             B v;for(int i=0;i<3;++i){v[i]=read();check(v[i]>=low && v[i]<=high);}return v;};
         if(tag=="duration"){float d=read();check(d>=.1f && d<=120); ticks=int(std::round(hz*d));}
+        else if(tag=="acceleration"){int on;check(bool(in>>on) && (on==0 || on==1));acceleration=on!=0;}
         else if(tag=="desk_sound"){int on;check(bool(in>>on) && (on==0 || on==1));deskSound=on!=0;}
         else if(tag=="low_hz"){lowHz=read();check(lowHz>=0 && lowHz<=20);}
         else if(tag=="gong_modes"){check(bool(in>>gongModes) && gongModes>=16 && gongModes<=maxModes);}
@@ -47,6 +48,11 @@ Script::Script(const fs::path& path){
             pressureGain=read();check(pressureGain>=0 && pressureGain<=100);
         }else if(tag=="rolling_gain"){
             rollingGain=read();check(rollingGain>=0 && rollingGain<=1000);
+        }else if(tag=="pair_gain"){
+            std::string a,b;check(bool(in>>a>>b) && a!=b && ids.count(a) && ids.count(b));
+            float hit=read(),roll=read();
+            check(hit>=0 && hit<=32 && roll>=0 && roll<=4096);
+            pairGain[std::minmax(ids.at(a),ids.at(b))]={hit,roll};
         }else if(tag=="listener"){
             listener.position=vec(-5,5);
             listener.yaw=read();listener.pitch=read();listener.radius=read();listener.pinna=read();
@@ -58,9 +64,15 @@ Script::Script(const fs::path& path){
             s.mesh=path.parent_path()/obj;
             while(s.material<int(std::size(presets)) && mat!=presets[s.material].name)++s.material;
             check(s.material<int(std::size(presets)));
-            s.size=read();check(s.size>=.03 && s.size<=2.3 && bool(in>>s.grid));
+            s.size=read();check(s.size>=.03f && s.size<=2.3 && bool(in>>s.grid));
             s.position=vec(-5,5);s.yaw=read();check(std::abs(s.yaw)<36000);
             ids[s.name]=int(objects.size());objects.push_back(s);
+        }else if(tag=="tune_key"){
+            std::string id;in>>id;check(ids.count(id)!=0);
+            auto& key=objects[ids.at(id)];
+            check(key.mesh.filename()==L"xylophone.obj" && key.material==4);
+            check(bool(in>>key.keyNote) && key.keyNote>=60 && key.keyNote<=96);
+            key.suspended=true;
         }else if(tag=="launch"){
             std::string id;in>>id;check(ids.count(id)!=0);
             auto& spec=objects[ids.at(id)];
@@ -87,7 +99,7 @@ Script::Script(const fs::path& path){
                 c.object=name=="Dry"?-1:int(finishFromName(name));
             }
             else if(c.type=="move") c.b=vec(-5,5);
-            else check(c.type=="release");
+            else check(c.type=="release" || c.type=="roll");
             events.push_back(c);
         }else check(false);
         std::string extra;check(!(in>>extra));
@@ -244,18 +256,22 @@ Sim::Sim(const Script& input,std::shared_ptr<Modes> existing):script(input){
     world.setGravity(B(0,0,-9.81f));
     world.getSolverInfo().m_numIterations=16;
     world.getSolverInfo().m_restitutionVelocityThreshold=.12f;
-    auto wall=[&](B center,B half){
+    auto wall=[&](B center,B half,btQuaternion orientation=btQuaternion::getIdentity()){
         boundaries.push_back(std::make_unique<btBoxShape>(half));
         auto obj=std::make_unique<btRigidBody>(0,nullptr,boundaries.back().get());
-        obj->setWorldTransform(btTransform(btQuaternion::getIdentity(),center));
+        obj->setWorldTransform(btTransform(orientation,center));
         obj->setFriction(.72f);obj->setRestitution(.70f);
         obj->setUserIndex(-1-int(walls.size()));
         world.addRigidBody(obj.get());walls.push_back(std::move(obj));
     };
     wall(B(0,0,-.08f),B(1.36f,.85f,.08f));
-    for(float s:{-1.f,1.f}){
-        wall(B(s*1.35f,0,.65f),B(.03f,.86f,.7f));
-        wall(B(0,s*.84f,.65f),B(1.38f,.03f,.7f));
+    // The inside face passes through the desk edge at z=0. A thrown
+    // body has extra room higher up and slides back toward the desk.
+    for(float side:{-1.f,1.f}){
+        float angle=side*std::atan(.80f);
+        btQuaternion qx(B(0,1,0),angle),qy(B(1,0,0),-angle);
+        wall(B(side*1.32f,0,0)+quatRotate(qx,B(side*.045f,0,1.9f)),B(.045f,5,2.25f),qx);
+        wall(B(0,side*.81f,0)+quatRotate(qy,B(0,side*.045f,1.9f)),B(5,.045f,2.25f),qy);
     }
     std::map<std::tuple<fs::path,int,int>,std::shared_ptr<Modes>> cache;
     for(auto& spec:script.objects){
@@ -276,9 +292,30 @@ Sim::Sim(const Script& input,std::shared_ptr<Modes> existing):script(input){
             if(!m)m=std::make_shared<Modes>(solveGong(voxelize(spec.mesh,spec.grid),cfg.mat.poisson,script.gongModes));
         }
         if(!m)m=std::make_shared<Modes>(solve(voxelize(spec.mesh,spec.grid),cfg.mat.poisson,40));
+        // Geometrically similar bars share one free-body FEM solve. Scale all
+        // dimensions before constructing collision, inertia and acoustic transfer.
+        if(spec.keyNote){
+            double pitchHz=440.*std::exp2((spec.keyNote-69)/12.);
+            double w=std::sqrt(m->lambda[0]*cfg.mat.young/cfg.mat.density);
+            cfg.length=w/(2*pi*pitchHz);
+            // Similar felt contact patch relative to each key thickness.
+            cfg.softness=.38*cfg.length;
+            cfg.gain=4.3*keyTrim;
+            auto trial=tune(*m,cfg);
+            if(trial.tones.empty())throw std::runtime_error("Cannot tune bar");
+            cfg.length*=trial.tones.front().hz/pitchHz;
+            if(cfg.length<.03 || cfg.length>2.3)throw std::runtime_error("Key size outside scene limits");
+            spec.size=b.spec.size=float(cfg.length);
+        }
         b.modes=m;
         b.bank=tune(*m,cfg);
-        if(b.bank.tones.empty())throw std::runtime_error("No audible modes on "+spec.name);
+        // A small solid marble can have its entire spectrum above 20 kHz.
+        // Keep its mass and contacts without folding modes back into audio.
+        geometry(b);
+        if(b.sphere && spec.material==3 && marble<0)marble=int(bodies.size());
+        if(spec.dishBands && dish<0)dish=int(bodies.size());
+        if(b.bank.tones.empty() && !b.sphere)throw std::runtime_error("No audible modes on "+spec.name);
+        if(spec.keyNote)std::cout<<spec.name<<" fundamental "<<b.bank.tones.front().hz<<" Hz, length "<<spec.size<<" m\n";
         if(b.bank.gong){
             std::cout<<"Gong "<<(script.nonlinear?"nonlinear":"linear")<<" | bending "<<b.bank.tones.size()
                      <<" | coupled bending "<<Gong::order<<" | stress fraction "<<m->gong->retained<<" | residual "<<m->maxResidual
@@ -287,7 +324,6 @@ Sim::Sim(const Script& input,std::shared_ptr<Modes> existing):script(input){
             std::cout<<"\n";
         }
         b.synth=std::make_unique<Synth>(b.bank);
-        geometry(b);
         b.mass=float(m->volume*std::pow(cfg.length,3)*cfg.mat.density);
         // Diagonal of inertia about the voxel center of mass, including offset terms.
         B inertia(0,0,0);
@@ -296,17 +332,75 @@ Sim::Sim(const Script& input,std::shared_ptr<Modes> existing):script(input){
             B u=box.half*box.half/3+box.center*box.center;
             inertia+=mass*(B(1,1,1)*(u.x()+u.y()+u.z())-u);
         }
+        if(b.sphere && spec.material==3){
+            float radius=.5f*spec.size;
+            b.mass=float(4*pi*cfg.mat.density*radius*radius*radius/3.);
+            inertia=B(1,1,1)*(.4f*b.mass*radius*radius);
+        }
         if(shell)inertia=bv(m->grid.inertia*(cfg.mat.density*std::pow(cfg.length,5)));
-        b.rigid=std::make_unique<btRigidBody>(b.mass,nullptr,&b.compound,inertia);
+        // Match Bullet's diagonal inertia with the second central moment
+        // of a constant-density cloud: C = (tr(I)/2 * Id - I) / mass.
+        B moment=inertia/b.mass;
+        b.variance=B(1,1,1)*(.5f*(moment.x()+moment.y()+moment.z()))-moment;
+        b.variance.setMax(B(0,0,0));
+        b.volumeRadius=b.sphere?.5*spec.size:std::cbrt(3*b.mass/(4*pi*cfg.mat.density));
+        b.strikeWidth=.001*(disc || spec.keyNote?cfg.softness:std::max(.16,cfg.softness));
+        b.pulses.reserve(8);
+        btCollisionShape* shape=&b.compound;
+        if(b.sphere && spec.material==3)shape=b.parts.front().get(); // Bullet CCD requires convex shapes.
+        b.rigid=std::make_unique<btRigidBody>(b.mass,nullptr,shape,inertia);
         constexpr float bounce[]={.58f,.66f,.48f,.62f,.39f,.34f,.42f,.53f};
         constexpr float friction[]={.42f,.36f,.45f,.32f,.65f,.72f,.46f,.44f};
-        if(b.sphere)b.rigid->setRollingFriction(.00016f);
+        if(b.sphere){
+            b.rigid->setRollingFriction(spec.material==3?.000055f:.00016f);
+            if(spec.material==3){
+                b.rigid->setCcdMotionThreshold(.25f*spec.size);
+                b.rigid->setCcdSweptSphereRadius(.45f*spec.size);
+            }
+        }
+        if(spec.keyNote)for(size_t j=1;j<walls.size();++j)
+            b.rigid->setIgnoreCollisionCheck(walls[j].get(),true);
         b.rigid->setUserIndex(int(bodies.size()));b.rigid->setFriction(friction[spec.material]);
-        b.rigid->setRestitution(bounce[spec.material]);b.rigid->setDamping(.03f,.08f);
+        bool ceramicDish=spec.material==6 && !b.profile.empty();
+        b.rigid->setRestitution(ceramicDish?.65f:bounce[spec.material]);
+        b.rigid->setDamping(ceramicDish?.016f:.03f,ceramicDish?.026f:.08f);
         std::cout<<spec.name<<" "<<cfg.mat.name<<" "<<b.mass<<" kg, "<<b.parts.size()<<" parts, "<<b.bank.tones.size()<<" tones\n";
         if(!b.profile.empty() && (spec.verticalSpin || spec.axialSpin))rim.id=int(bodies.size());
         bodies.push_back(std::move(item));
     }
+    for(auto& c:script.events)if(c.type=="roll" && (marble<0 || dish<0))
+        throw std::runtime_error("roll needs a glass sphere and a dish_bands plate");
+    if(bodies.size()==1 && !bodies.front()->profile.empty() && bodies.front()->spec.size<=.35f){
+        camera.eye=B(.06f,-.71f,.66f);
+        camera.target=B(.06f,0,.083f);
+        if(rim.id>=0){
+            camera.eye=B(.043f,-.55f,.50f);
+            camera.target=B(.043f,.04f,.128f);
+        }
+    }
+    if(bodies.size()==2 && (bodies[0]->sphere || bodies[1]->sphere)
+       && (!bodies[0]->profile.empty() || !bodies[1]->profile.empty())){
+        camera.target=B(0,0,.02f);camera.eye=B(0,-.315f,.381f);
+    }
+    if(marble==0 && bodies.size()==1 && script.splitDesk){
+        const auto& s=bodies.front()->spec;
+        // Frame a single tabletop roll using its initial direction of travel.
+        B travel(s.velocity.x(),s.velocity.y(),0);
+        if(travel.length2()>1.e-6f){
+            camera.target=s.position+travel.normalized()*.16f;
+            camera.eye=camera.target+B(-.20f,-.28f,.41f);
+        }
+    }
+    if(gong>=0 && bodies.size()==1){
+        camera.target=bodies.front()->spec.position;
+        bool shell=!bodies[0]->modes->grid.section.empty();
+        camera.eye=camera.target+(shell?B(.405f,-.79f,.134f):B(0,-.855f,.085f))*bodies.front()->spec.size/.56f;
+    }
+    B offset=camera.eye-camera.target;
+    camera.home=std::atan2(offset.z(),std::hypot(offset.x(),offset.y()));
+    // Stop before crossing the desktop or the camera pole.
+    camera.minPitch=std::max(-90.f,script.listener.pitch+(camera.home-1.46f)*float(180/pi));
+    camera.maxPitch=std::min(90.f,script.listener.pitch+(camera.home-.025f)*float(180/pi));
     reset();
     for(auto& b:bodies)if(b->spec.suspended){
         for(float side:{-1.f,1.f}){
@@ -325,20 +419,32 @@ void Sim::reset(bool play,int modes){
     std::lock_guard guard(mutex);
     if(field)field->resetDesk();
     if(modes>=0)coupledModes=modes;
-    orbit=desiredOrbit=lookOffset=0;walking=0;slide=false;
+    orbit=desiredOrbit=lookOffset=0;walking=0;slide=false;marbleDelay=0;
     listener=script.listener;scripted=play;tick=0;event=0;last.clear();history.clear();collisions=mutual=0;dragged=selected=-1;
+    // Rebuild broadphase insertion order as well as transforms. Retaining
+    // old dynamic-tree pairs can change the order of simultaneous impulses
+    // on R, making an acoustic A/B diverge on the next plate bounce.
+    for(auto& b:bodies)if(b->rigid->isInWorld())world.removeRigidBody(b->rigid.get());
+    for(auto& w:walls)world.removeRigidBody(w.get());
+    broad.resetPool(&dispatcher);
+    solver.reset();
+    for(auto& w:walls)world.addRigidBody(w.get());
     for(int id=0;id<int(bodies.size());++id)place(id);
 }
 void Sim::respin(){
     std::lock_guard guard(mutex);
     if(rim.id<0)return;
-    selected=rim.id;dragged=-1;paused=false;
+    selected=rim.id;dragged=-1;paused=false;marbleDelay=0;scripted=false;
+    // Reset a marble inside the bowl before the near-vertical launch.
+    if(selected==dish && marble>=0)place(marble);
     for(auto i=last.begin();i!=last.end();){
-        if(i->first.first==selected || i->first.second==selected)i=last.erase(i);
+        if(i->first.first==selected || i->first.second==selected ||
+           (selected==dish && marble>=0 && (i->first.first==marble || i->first.second==marble)))i=last.erase(i);
         else ++i;
     }
     for(auto i=history.begin();i!=history.end();){
-        if(i->first.first==selected || i->first.second==selected)i=history.erase(i);
+        if(i->first.first==selected || i->first.second==selected ||
+           (selected==dish && marble>=0 && (i->first.first==marble || i->first.second==marble)))i=history.erase(i);
         else ++i;
     }
     place(selected);
@@ -354,7 +460,7 @@ void Sim::place(int id){
         r.setCenterOfMassTransform(t);r.setInterpolationWorldTransform(t);
         r.setLinearVelocity(spec.velocity);
         r.setAngularVelocity(B(0,0,spec.verticalSpin)+t.getBasis().getColumn(2)*spec.axialSpin);
-        r.clearForces();
+        r.clearForces();r.setHitFraction(1);r.setDeactivationTime(0);
         if(id==rim.id){
             bool visible=rim.visible;
             rim=RimTrace{};rim.id=id;rim.start=tick;rim.visible=visible;
@@ -362,7 +468,7 @@ void Sim::place(int id){
         }
         r.activate(true);world.addRigidBody(&r);
         b->synth=std::make_unique<Synth>(b->bank);b->synth->nonlinear=script.nonlinear;b->lastKick={};b->lastTick=-1;b->patches.clear();b->forces.clear();
-        ++b->generation;b->elasticRe={};b->elasticIm={};b->support.fill(0);b->spatial=Spatial{};b->level=b->flash=0;b->contacts=b->impulses=0;
+        b->pulses.clear();b->accelerationHits=0;++b->generation;b->elasticRe={};b->elasticIm={};b->support.fill(0);b->spatial=Spatial{};b->level=b->flash=0;b->contacts=b->impulses=0;
 }
 void Sim::sound(int id,B local,B direction,float strength,double width){
     auto& b=*bodies[id];
@@ -383,14 +489,18 @@ void Sim::sound(int id,B local,B direction,float strength,double width){
     b.flash=std::min(1.f,strength);
 }
 namespace { static void externalModes(Body&,int,B,B); }
-void Sim::push(int id,B local,B impulse){
+void Sim::push(int id,B local,B impulse,bool strike){
     auto& b=*bodies[id];auto& r=*b.rigid;
     float mag=impulse.length();if(mag<1e-7f)return;
     if(mag>6*b.mass)impulse*=6*b.mass/mag;
+    if(strike && script.acceleration)b.accelerate(r.getWorldTransform().getBasis(),local,impulse,b.strikeWidth);
     r.activate(true);r.applyImpulse(impulse,r.getWorldTransform().getBasis()*local);
     if(coupledModes && !rigidControl)externalModes(b,coupledModes,local,r.getWorldTransform().getBasis().transpose()*impulse);
     sound(id,local,r.getWorldTransform().getBasis().transpose()*impulse,b.bank.gong?impulse.length()/std::sqrt(b.mass):std::sqrt(impulse.length()/b.mass)*1.5f);
     ++b.impulses;
+}
+void Sim::setPitch(float degrees){
+    listener.pitch=std::clamp(degrees,camera.minPitch,camera.maxPitch);
 }
 void Sim::command(const Command& c){
     if(c.type=="finish"){
@@ -399,7 +509,8 @@ void Sim::command(const Command& c){
         return;
     }
     if(c.type=="orbit"){desiredOrbit=c.a.x();return;}
-    if(c.type=="look"){lookOffset=c.b.x()-script.listener.yaw;listener.yaw=c.b.x();listener.pitch=c.b.y();listener.roll=c.b.z();return;}
+    if(c.type=="look"){lookOffset=c.b.x()-script.listener.yaw;listener.yaw=c.b.x();setPitch(c.b.y());listener.roll=c.b.z();return;}
+    if(c.type=="roll"){marbleDelay=3*hz;return;}
     if(c.type=="release"){slide=false;dragged=-1;return;}
     if(c.type=="move"){target=c.b;return;}
     auto& b=*bodies[c.object];
@@ -425,6 +536,21 @@ void Sim::moveListener(){
 void Sim::pointer(B eye,B dir,int action,float wheel,bool planar){
     std::lock_guard guard(mutex);
     if(action==0){slide=false;dragged=-1;return;}
+    if(action==4 && dragged>=0){
+        auto& b=*bodies[dragged];auto& r=*b.rigid;
+        scripted=false;dragged=-1;slide=false;marbleDelay=0;
+        if(b.spec.suspended)return;
+        // Release the spring before a smooth hand toss. Carry the measured
+        // velocity and aim along the pointer, with enough lift for a short arc.
+        B forward(dir.x(),dir.y(),0);
+        if(forward.length2()<1.e-7f)forward=B(0,1,0);else forward.normalize();
+        float speed=std::clamp(.8f+.46f*malletImpulse,.9f,3.6f);
+        B desired=r.getLinearVelocity()*.68f+speed*(forward+B(0,0,.63f+.33f*dir.z()));
+        if(desired.length()>5.5f)desired=desired.normalized()*5.5f;
+        r.activate(true);r.applyCentralImpulse(b.mass*(desired-r.getLinearVelocity()));
+        return;
+    }
+    if(action==4)return;
     if(action==2){
         if(dragged>=0){
             if(slide && !wheel){
@@ -447,7 +573,7 @@ void Sim::pointer(B eye,B dir,int action,float wheel,bool planar){
     } result(eye,eye+dir*20);
     world.rayTest(eye,eye+dir*20,result);
     if(!result.hasHit())return;
-    scripted=false;
+    scripted=false;marbleDelay=0;
     selected=result.m_collisionObject->getUserIndex();
     target=result.m_hitPointWorld;
     anchor=result.m_collisionObject->getWorldTransform().invXform(target);
@@ -455,21 +581,71 @@ void Sim::pointer(B eye,B dir,int action,float wheel,bool planar){
     if(action==1){
         dragged=selected;slide=planar;slideZ=target.z();
     }
-    else push(selected,anchor,dir*malletImpulse);
+    else {
+        // A lightweight xylophone beater transmits less momentum than a gong mallet.
+        auto& b=*bodies[selected];
+        push(selected,anchor,dir*(b.spec.keyNote?.28f*b.mass:1.f)*malletImpulse);
+    }
 }
 void Sim::tap(int id,const Hit& hit){
     std::lock_guard guard(mutex);
     auto& b=*bodies.at(id);
     selected=id;scripted=false;
     push(id,bv(hit.point)*b.spec.size-b.center,
-         b.rigid->getWorldTransform().getBasis()*bv(hit.direction)*malletImpulse);
+         b.rigid->getWorldTransform().getBasis()*bv(hit.direction)*(b.spec.keyNote?.28f*b.mass:1.f)*malletImpulse);
+}
+void Sim::rollMarble(){
+    std::lock_guard guard(mutex);
+    if(marble<0 || dish<0)return;
+    paused=false;scripted=false;marbleDelay=5*hz;dragged=-1;slide=false;
+}
+void Sim::releaseMarble(){
+    auto& plate=*bodies[dish];auto& ball=*bodies[marble];
+    auto& base=*plate.rigid;
+    auto t=base.getWorldTransform();
+    // Wait for a face-up, nearly settled dish. Reset the marble only.
+    --marbleDelay;
+    if(t.getBasis()[2][2]<.998f || base.getAngularVelocity().length()>.8f ||
+       base.getLinearVelocity().length()>.15f)return;
+    float d=plate.spec.size,r=.5f*ball.spec.size;
+    B local=B(.5f*d,.5f*d,d*(15.f/280)+r+.006f)-plate.center;
+    // Release close to the flat well with rolling velocity below the rim escape speed.
+    B offset=t.getBasis()*local+B(.226f*d,0,0);
+    B v(0,.36f,0);
+    auto& rb=*ball.rigid;
+    btTransform pose(btQuaternion::getIdentity(),t.getOrigin()+offset);
+    rb.setCenterOfMassTransform(pose);rb.setInterpolationWorldTransform(pose);
+    rb.setLinearVelocity(base.getVelocityInLocalPoint(offset)+v);
+    rb.setAngularVelocity(B(-v.y()/r,0,0));
+    rb.clearForces();rb.activate(true);
+    world.getBroadphase()->getOverlappingPairCache()->cleanProxyFromPairs(rb.getBroadphaseHandle(),&dispatcher);
+    world.updateSingleAabb(&rb);
+    for(auto it=history.begin();it!=history.end();)
+        if(it->first.first==marble || it->first.second==marble)it=history.erase(it);else ++it;
+    for(auto it=last.begin();it!=last.end();)
+        if(it->first.first==marble || it->first.second==marble)it=last.erase(it);else ++it;
+    ball.elasticRe={};ball.elasticIm={};ball.support.fill(0);
+    ball.rub=ball.level=ball.flash=0;ball.pulses.clear();ball.accelerationHits=0;++ball.generation;
+    selected=dish;marbleDelay=0;
+}
+void Sim::playKey(int index){
+    std::lock_guard guard(mutex);
+    for(auto& item:bodies){
+        auto& b=*item;
+        if(!b.spec.keyNote || index--!=0)continue;
+        scripted=false;selected=b.rigid->getUserIndex();
+        // Strike the middle of the front face along its moving normal.
+        B dir=-b.rigid->getWorldTransform().getBasis().getColumn(2);
+        push(selected,B(0,0,b.center.z()),dir*(.28f*b.mass*malletImpulse));
+        return;
+    }
 }
 void Sim::lift(int id){
     std::lock_guard guard(mutex);
     if(id<0 || id>=int(bodies.size()))return;
     scripted=false;selected=id;
     auto& b=*bodies[id];
-    push(id,bv(b.modes->grid.extent.cwiseProduct(V(.64,.41,.3))*b.spec.size)-b.center,B(.15f,0,1.95f)*b.mass);
+    push(id,bv(b.modes->grid.extent.cwiseProduct(V(.64,.41,.3))*b.spec.size)-b.center,B(.15f,0,1.95f)*b.mass,false);
 }
 // Estimate periods from interpolated positive crossings of the simulated
 // modal displacement. Suppress numerical leakage at a modal node.
@@ -518,12 +694,15 @@ void Sim::measureGong(){
 Snapshot Sim::snapshot(){
     std::lock_guard guard(mutex);
     Snapshot s;s.gong=meter;s.splitDesk=script.splitDesk;s.acoustics=acoustics;s.acoustics.room=script.room;s.rim=rim;s.tick=tick;s.selected=selected;
-    s.orbit=orbit;s.strength=malletImpulse;s.tags=tags;s.keys=keys;s.desk=script.deskSound;
+    s.acoustics.head=listener;s.elevation=camera.home-(listener.pitch-script.listener.pitch)*float(pi/180);
+    s.hasGong=gong>=0;s.nonlinear=script.nonlinear;s.hasMarble=marble>=0 && dish>=0;
+    s.held=dragged>=0 && !scripted && !bodies[dragged]->spec.suspended;s.marbleDelay=marbleDelay;
+    s.orbit=orbit;s.strength=malletImpulse;s.tags=tags;s.keys=keys;s.desk=script.deskSound;s.acceleration=script.acceleration;
     s.paused=paused;s.headphones=listener.headphones;s.twoWay=coupledModes>0;
     for(auto& p:bodies){
         s.poses.push_back(p->rigid->getWorldTransform());s.flash.push_back(p->flash);
         s.levels.push_back(p->level);s.materials.push_back(presets[p->spec.material].name);
-        s.names.push_back(p->spec.name);
+        s.names.push_back(p->spec.name);s.notes.push_back(p->spec.keyNote);
     }
     return s;
 }
@@ -532,7 +711,7 @@ Snapshot Sim::snapshot(){
 // Scale each mass-normalized mode by local velocity participation and normal load.
 static void supportLoss(Body& b,const btTransform& pose,B point,B normal,float impulse,
                         float mu,Kick& loss,double& load){
-    if(impulse<=0)return;
+    if(impulse<=0 || b.bank.tones.empty())return;
     double weight=impulse*hz/(9.81*b.mass);
     V p=ev(pose.invXform(point)+b.center)/b.spec.size;
     auto& g=b.modes->grid;
@@ -555,6 +734,57 @@ static void supportLoss(Body& b,const btTransform& pose,B point,B normal,float i
 #include "rolling.inl"
 #include "modal_contact.inl"
 
+// A compact-sphere dipole for a ball. For a general body distribute the
+// dipoles over a Gaussian cloud of equal volume weight and matched inertia.
+// The contact solver already applied J. No reaction is applied a second time.
+void Body::accelerate(const btMatrix3x3& basis,B local,B impulse,double width){
+    if(!(width>0 && impulse.length2()>0))return;
+    constexpr double air=343.,rho=1.204,monitor=.095;
+    auto inverse=basis.transpose();
+    B j=inverse*impulse;
+    B spin=sphere?B(0,0,0):rigid->getInvInertiaDiagLocal()*local.cross(j);
+    double a=volumeRadius;
+    double width2=width*width+1./(double(rate)*rate);
+    double spread=std::max(.25*a*a,double(variance[variance.maxAxis()]));
+    int length=int(std::ceil(10*rate*std::sqrt(width2+spread/(air*air))));
+    double scale=monitor*rho*a*a*a/(2*air)*(spec.keyNote?keyTrim:1.);
+    pulses.push_back({inverse,j/mass,spin,width2,scale,length});
+    ++accelerationHits;
+}
+void Body::projectAcceleration(B direction,float* pressure)const{
+    constexpr double air=343.;
+    for(const auto& pulse:pulses){
+        B n=pulse.inverse*direction;
+        B cn=variance*n;
+        double spread=.25*volumeRadius*volumeRadius;
+        if(!sphere)spread=std::max(spread,double(cn.dot(n)));
+        double sigma=std::sqrt(pulse.width2+spread/(air*air));
+        double linear=n.dot(pulse.velocity);
+        double angular=n.dot(pulse.spin.cross(cn))/(air*sigma);
+        double gain=pulse.scale*rate/(std::sqrt(2*pi)*sigma);
+        // With retarded time t+n.x/c the Gaussian integral of the projected
+        // velocity is (n.dv)g + (n.(dw cross Cn)/c)g'. Difference endpoints
+        // to integrate the pressure derivative exactly over a sample.
+        auto envelope=[&](int j){
+            if(j<=0 || j>=pulse.length)return 0.;
+            double x=(j-.5*pulse.length)/(rate*sigma);
+            return gain*(linear-angular*x)*std::exp(-.5*x*x);
+        };
+        double a=envelope(pulse.sample);
+        int count=std::min(frames,pulse.length-pulse.sample);
+        for(int j=0;j<count;++j){
+            double next=envelope(pulse.sample+j+1);
+            pressure[j]+=float(next-a);a=next;
+        }
+    }
+}
+void Body::advancePulses(){
+    for(auto& p:pulses)p.sample+=frames;
+    pulses.erase(std::remove_if(pulses.begin(),pulses.end(),[](const auto& p){
+        return p.sample>=p.length;
+    }),pulses.end());
+}
+
 void Sim::step(int16_t* audio){
     std::lock_guard guard(mutex);
     contacts.clear();drives.clear();exchange.clear();rolling.clear();
@@ -564,6 +794,7 @@ void Sim::step(int16_t* audio){
     if(paused){std::fill_n(audio,2*frames,0);return;}
     while(scripted && event<script.events.size() && script.events[event].time==tick)command(script.events[event++]);
     moveListener();
+    if(marbleDelay>0)releaseMarble();
     if(dragged>=0){
         auto& b=*bodies[dragged];auto& r=*b.rigid;
         B arm=r.getWorldTransform().getBasis()*anchor;
@@ -578,7 +809,8 @@ void Sim::step(int16_t* audio){
     for(size_t i=0;i<bodies.size();++i){
         auto& r=*bodies[i]->rigid;
         if(r.getLinearVelocity().length()>6)r.setLinearVelocity(r.getLinearVelocity().normalized()*6);
-        if(r.getAngularVelocity().length()>24)r.setAngularVelocity(r.getAngularVelocity().normalized()*24);
+        float spinLimit=bodies[i]->sphere?std::max(24.f,12.f/bodies[i]->spec.size):24.f;
+        if(r.getAngularVelocity().length()>spinLimit)r.setAngularVelocity(r.getAngularVelocity().normalized()*spinLimit);
         pre[i]={r.getLinearVelocity(),r.getAngularVelocity(),r.getCenterOfMassPosition(),r.getWorldTransform()};
     }
     if(rim.id>=0){
@@ -612,9 +844,9 @@ void Sim::step(int16_t* audio){
                 if(b>=0)supportLoss(*bodies[b],pre[b].pose,q,-n,weight,mu,losses[b],loads[b]);
             }
             if(rim.id>=0 && impulse>=1.e-5f && ((a==rim.id && b==-1)||(b==rim.id && a==-1))){
-                auto& st=pre[rim.id];auto& dish=*bodies[rim.id];
+                auto& st=pre[rim.id];auto& traced=*bodies[rim.id];
                 B pos=a==rim.id?p:q;
-                B local=(st.pose.invXform(pos)+dish.center)*(2.f/dish.spec.size)-B(1,1,0);
+                B local=(st.pose.invXform(pos)+traced.center)*(2.f/traced.spec.size)-B(1,1,0);
                 RimSample samplePoint{pos,local,impulse,tick};
                 if(rim.count<int(rim.points.size()))rim.points[rim.count++]=samplePoint;
                 if(impulse>rim.current.impulse)rim.current=samplePoint;
@@ -642,10 +874,9 @@ void Sim::step(int16_t* audio){
         // separation or a substantial new approach while the pair is loaded.
         float approach=(vel(c.b,c.q)-vel(c.a,c.p)).dot(c.n);
         if(tick-history[pair].loaded<=3 && approach<.40f)continue;
-        if(coupledModes && !rigidControl){
-            float shared=impactExchange(*this,pre,c.a,c.b,c.p,c.q,c.n,c.score/approach,approach);
-            c.score=shared*approach;
-        }
+        double duration=0;
+        float shared=impactExchange(*this,pre,c.a,c.b,c.p,c.q,c.n,c.score/approach,approach,duration);
+        if(coupledModes && !rigidControl)c.score=shared*approach;
         last[pair]=tick;++collisions;if(c.a>=0 && c.b>=0)++mutual;
         if(c.first>=0){
             contacts[c.first].sounding=true;
@@ -654,13 +885,18 @@ void Sim::step(int16_t* audio){
         auto surface=top(script.splitDesk,std::min(c.a,c.b),c.a<0?c.p:c.q);
         if(field && script.deskSound && std::min(c.a,c.b)==-1 && soloBody<0){
             B deskPoint=c.a<0?c.p:c.q;
-            field->deskImpulse(deskPoint,c.score/approach*std::abs(c.n.z()),script.splitDesk && deskPoint.x()>=0);
+            auto& object=*bodies[std::max(c.a,c.b)];
+            field->deskImpulse(deskPoint,c.score/approach*std::abs(c.n.z()),script.splitDesk && deskPoint.x()>=0,
+                               ((object.sphere && object.spec.material==3) || surface==&stoneTop)?duration:0.);
         }
+        auto monitor=script.pairGain.find(pair);
+        float trim=monitor!=script.pairGain.end()?monitor->second.hit:1.f;
         auto ring=[&](int i,B p,B n){
             if(i<0)return;
             auto& b=*bodies[i];
             auto& t=pre[i].pose;
-            sound(i,t.invXform(p),t.getBasis().transpose()*n,b.bank.gong?c.score/(approach*std::sqrt(b.mass)):1.15f*std::sqrt(c.score/b.mass),surface?surface->width:0);
+            if(script.acceleration)b.accelerate(t.getBasis(),t.invXform(p),n*shared,.21*duration);
+            sound(i,t.invXform(p),t.getBasis().transpose()*n,b.bank.gong?c.score/(approach*std::sqrt(b.mass)):trim*1.15f*std::sqrt(c.score/b.mass),surface?surface->width:0);
             ++b.contacts;
         };
         ring(c.a,c.p,c.n);ring(c.b,c.q,-c.n);
@@ -678,6 +914,53 @@ void Sim::step(int16_t* audio){
         }
     }
     if(coupledModes)advanceElastic(*this,pre,patches);
+    // The stone facing feels the opposite dynamic normal force at the
+    // same rolling patch. Keep this path independent of sliding friction,
+    // the presence of a dish and any audible modes in the rolling body.
+    if(field && script.splitDesk && script.deskSound && soloBody<0 && rollingEnabled){
+        for(auto& [pair,rows]:patches){
+            if(pair.first!=-1)continue;
+            auto& b=*bodies[pair.second];
+            for(auto& row:rows){
+                if(row.driveA<0 || row.rollShare<=0 || (row.q.x()>=0 && row.deskStart.x()>=0))continue;
+                const auto& dv=b.forces[row.driveA].dv;
+                float force[frames];
+                // Calibrate the continuous normal path independently of the
+                // brief impact. Cap its contribution at the reference marble
+                // load when rolling larger bodies or pressing down by hand.
+                constexpr float pickup=128.f,referenceN=.35f;
+                float trim=referenceN/std::max(referenceN,row.impulse*hz);
+                float scale=-row.normal.z()*row.rollShare*row.listen*pickup*trim;
+                for(int i=0;i<frames;++i)force[i]=scale*b.mass*rate*dv[i];
+                field->stoneRoll(row.deskStart,row.q,force);
+            }
+        }
+    }
+    // A marble has no audible modes of its own. Feed the dynamic component
+    // of the vertical load into the supporting panel, including through a
+    // resting dish. No static weight and no new mechanical impulse.
+    if(field && script.deskSound && soloBody<0 && marble>=0 && rollingEnabled){
+        for(int id:{marble,dish}){
+            if(id<0)continue;
+            Pair pair=std::minmax(id==marble?-1:id,marble);
+            auto it=patches.find(pair);
+            if(it==patches.end() || (id==dish && !patches.count({-1,id})))continue;
+            auto& b=*bodies[id];
+            for(auto& row:it->second){
+                int channel=id==it->first.second?row.driveA:row.driveB;
+                if(channel<0)continue;
+                float force[frames];
+                const auto& dv=b.forces[channel].dv;
+                // Normal points into the higher-index body. The plate transmits
+                // the low-frequency load to the desk through its foot ring.
+                float z=row.normal.z()*(id==marble || id==pair.first?-1.f:1.f);
+                auto gain=script.pairGain.find(pair);
+                if(gain!=script.pairGain.end())z*=std::sqrt(gain->second.roll);
+                for(int k=0;k<frames;k++)force[k]=z*b.mass*rate*dv[k];
+                field->deskForce(id==dish?pre[id].c:row.q,force);
+            }
+        }
+    }
     float mix[2*frames]{};
     int16_t pcm[2*frames];
     if(gong>=0)bodies[gong]->synth->trace=probes;
@@ -687,6 +970,16 @@ void Sim::step(int16_t* audio){
         b.flash*=.92f;
         int id=b.rigid->getUserIndex();
         b.synth->block(pcm,frames,soloBody==id?soloMode:-1,&b.support,&b.forces);
+        if(!b.pulses.empty() && soloBody<0){
+            B direction=listener.position-b.rigid->getCenterOfMassPosition();
+            if(direction.length2()>1.e-12f)direction.normalize();
+            float pressure[frames]{};
+            b.projectAcceleration(direction,pressure);
+            for(int j=0;j<frames;++j){
+                float pulse=32760.f*pressure[j];
+                for(int k:{2*j,2*j+1})pcm[k]=int16_t(std::clamp(pcm[k]+pulse,-32760.f,32760.f));
+            }
+        }
         double rms=0;for(int16_t v:pcm)rms+=double(v)*v;
         b.level=std::max(b.level*.93f,float(std::sqrt(rms/(2*frames))/32768));
         if(soloBody>=0 && soloBody!=id){b.level=0;continue;}
@@ -700,6 +993,7 @@ void Sim::step(int16_t* audio){
             mix[j+1]+=r*(.81f*pcm[j+1]+.19f*pcm[j]);
         }
     }
+    for(auto& b:bodies)if(!b->pulses.empty())b->advancePulses();
     if(gong>=0)measureGong();
     // Feed the nonlinear state back into the next Bullet interval. Convert
     // from synthesis scale to mass-normalized mechanical velocity coordinates.

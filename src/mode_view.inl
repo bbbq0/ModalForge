@@ -95,8 +95,8 @@
         p.box(26,503,752,295,panel);
         if(!ready())return;
         auto& t=bank.tones[selected];
-        p.label(L"Mode "+std::to_wstring(t.column+1)+L"    "+fmt(t.hz)+L" Hz",90,540,17,text,true);
-        p.label(L"Free T60  "+fmt(std::log(1000.)/t.decay,2)+L" s",90,563,12,quiet,false,0,true);
+        p.label(L"Mode "+std::to_wstring(t.column+1)+L"    "+(ultrasonic?fmt(t.hz/1000,1)+L" kHz":fmt(t.hz)+L" Hz"),90,540,17,text,true);
+        p.label(ultrasonic?L"Natural frequency":L"Free T60  "+fmt(std::log(1000.)/t.decay,2)+L" s",90,563,12,quiet,false,0,true);
         p.stroke(46,586,758,586,line);
         p.label(L"Excitation by mode",46,611,16,text,true);
         p.box(247,605,9,10,teal);p.label(L"Ringing",263,610,13,quiet);
@@ -128,5 +128,5 @@
             if(n<28 || i==selected || id%5==0 || i==0)
                 p.label(std::to_wstring(id),mid,754,11,i==selected?text:quiet,i==selected,1,true);
         }
-        p.label(audition?L"Reference tone   /   Level matched, independent of hit position":L"Select a bar or use ← →     /     Enter to hear mode     /     S to solo",46,780,13,quiet);
+        p.label(ultrasonic?L"Ultrasonic modes   /   Use ← → to inspect the shapes. The contacting surface produces the audible sound.":audition?L"Reference tone   /   Level matched, independent of hit position":L"Select a bar or use ← →     /     Enter to hear mode     /     S to solo",46,780,13,quiet);
     }

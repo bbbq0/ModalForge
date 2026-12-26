@@ -127,6 +127,18 @@ Grid voxelize(const fs::path& file, int resolution) {
     }
     if(std::find(seen.begin(),seen.end(),false)!=seen.end())
         throw std::runtime_error("Disconnected volume. Use one solid or resolve narrow joints with a finer grid.");
+    std::map<std::array<int,3>,size_t> bins;
+    for(int i=0;i<int(g.faces.size());++i){
+        const auto& nodes=g.faces[i].nodes;
+        V lower=g.nodes[nodes[0]],upper=g.nodes[nodes[2]];
+        std::array<int,3> key{};
+        for(int k=0;k<3;++k)key[k]=int(std::lround(lower[k]/g.step[k]))/4;
+        auto [it,added]=bins.emplace(key,g.bins.size());
+        if(added)g.bins.push_back({lower,upper,{}});
+        auto& box=g.bins[it->second];
+        box.lo=box.lo.cwiseMin(lower);box.hi=box.hi.cwiseMax(upper);
+        box.indices.push_back(i);
+    }
     return g;
 }
 
@@ -143,6 +155,31 @@ Hit faceHit(const Grid& g,int i,double u,double v){
 Hit nearest(const Grid& g,V normalized){
     V p=normalized.cwiseProduct(g.extent);
     double best=1e100; Hit hit{};
+    // Start in the nearest box. Preserve the original face order on ties,
+    // including a hit on the shared edge of two cells.
+    if(!g.bins.empty()){
+        auto bound=[&](const Grid::FaceBin& b){
+            return (p-p.cwiseMax(b.lo).cwiseMin(b.hi)).squaredNorm();
+        };
+        auto visit=[&](const Grid::FaceBin& b){
+            for(int i:b.indices){
+                const auto& f=g.faces[i];
+                V t=(p-g.nodes[f.nodes[0]]).cwiseQuotient(g.step).cwiseMax(0.).cwiseMin(1.);
+                Hit h=faceHit(g,i,t[(f.axis+1)%3],t[(f.axis+2)%3]);
+                double d=(p-h.point).squaredNorm();
+                if(d<best || (d==best && i<hit.face)){hit=h;best=d;}
+            }
+        };
+        auto first=&g.bins.front();
+        double minimum=bound(*first);
+        for(auto& b:g.bins){
+            double d=bound(b);
+            if(d<minimum){first=&b;minimum=d;}
+        }
+        visit(*first);
+        for(auto& b:g.bins)if(&b!=first && bound(b)<=best+1.e-14)visit(b);
+        return hit;
+    }
     for(int i=0;i<int(g.faces.size());++i){
         auto& f=g.faces[i];
         if(f.axis<0){

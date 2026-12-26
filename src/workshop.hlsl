@@ -1,8 +1,13 @@
+struct Light {
+    row_major float4x4 vp;
+    float4 origin,energy,tile;
+};
 cbuffer Frame : register(b0){
-    row_major float4x4 camera, lightVP;
-    row_major float4x4 model[19];
+    row_major float4x4 camera, depthVP;
+    row_major float4x4 model[19], inverseCamera;
     float4 body[17];
-    float4 eyeTime,finish;
+    float4 eyeTime,finish,renderPass,viewport;
+    Light lights[16];
 };
 struct Vert {float3 p:POSITION; float3 n:NORMAL; float3 local:TEXCOORD0; float3 halfSize:TEXCOORD1; float2 key:TEXCOORD2;};
 struct Vary {
@@ -19,7 +24,21 @@ bool hidden(float mat){
     if(mat==25)return finish.y!=0;
     return false;
 }
-float4 depthVS(Vert v):SV_Position {if(hidden(v.key.x))return float4(0,0,-1,1);return mul(mul(float4(v.p,1),model[(uint)v.key.y]),lightVP);}
+bool cutaway(float3 w,float mat,float id){
+    // Hide the two decorative lanterns in the dry room. Keep the floor
+    // continuous past the table as the rear wall moves outward.
+    if(finish.y==0 && id==0 && w.y>.88 && w.z>0 && abs(abs(w.x)-1.49)<.12)return true;
+    return id==18 && abs(eyeTime.x)>abs(w.x)-.18 && eyeTime.x*w.x>0;
+}
+float4 depthVS(Vert v):SV_Position {
+    float4 w=mul(float4(v.p,1),model[(uint)v.key.y]);
+    float mat=v.key.x;
+    bool cameraPass=renderPass.y>0;
+    if(hidden(mat) || (cameraPass && cutaway(w.xyz,mat,v.key.y)) ||
+       (!cameraPass && (mat==9 || mat==11 || mat==12 || mat==32)))
+        return float4(0,0,-1,1);
+    return mul(w,depthVP);
+}
 Vary mainVS(Vert v){
     Vary o;
     float4 w=mul(float4(v.p,1),model[(uint)v.key.y]);
@@ -29,13 +48,70 @@ Vary mainVS(Vert v){
 }
 Texture2D<float> shadow:register(t0);
 SamplerComparisonState comp:register(s0);
-float visibility(float3 w){
-    float4 s=mul(float4(w,1),lightVP);
-    float2 uv=s.xy*float2(.5,-.5)+.5;
-    float sum=0;
-    [unroll] for(int x=-1;x<=1;x++)[unroll]for(int y=-1;y<=1;y++)
-        sum+=shadow.SampleCmpLevelZero(comp,uv+float2(x,y)*.00072,s.z-.00046);
-    return sum/9;
+Texture2D<float> viewDepth:register(t1);
+// Reconstruct visible surfaces in metres. Sample a tangent hemisphere at
+// two useful scales, with a smooth range gate at depth discontinuities.
+static const float2 spiral[]={
+    float2(0.05200,0.00000),
+    float2(-0.04700,0.04305),
+    float2(0.00755,-0.08604),
+    float2(0.07085,0.09241),
+    float2(-0.15031,-0.02659),
+    float2(0.16389,-0.10425),
+    float2(-0.06248,0.23244),
+    float2(-0.13441,-0.25879),
+    float2(0.32568,0.11894),
+    float2(-0.37505,0.15481),
+    float2(0.19857,-0.42433),
+    float2(0.16006,0.51029),
+    float2(-0.52303,-0.30311),
+    float2(0.66169,-0.14547),
+    float2(-0.43344,0.61652),
+    float2(-0.10703,-0.82592),
+    float2(0.69964,0.58965),
+    float2(-0.99915,0.04132)
+};
+float occlusion(float4 pixel,float3 p,float3 n){
+    float radius=clamp(.225*viewport.z*pixel.w,8,.197*viewport.y);
+    float occ=0;
+    [unroll]for(int i=0;i<18;i++){
+        int2 q=int2(pixel.xy+spiral[i]*radius);
+        float d=viewDepth.Load(int3(q,0));
+        if(d<=0 || d>=1)continue;
+        float2 uv=(float2(q)+.5)/viewport.xy;
+        float4 w=mul(float4(2*uv.x-1,1-2*uv.y,d,1),inverseCamera);
+        float3 delta=w.xyz/w.w-p;
+        float d2=dot(delta,delta);
+        float elev=saturate((dot(n,delta)-.0013)*rsqrt(d2+.000002)-.043);
+        occ+=elev*saturate(1-d2/.072);
+    }
+    return max(.23,1-2.12*occ/18);
+}
+float visibility(Light light,float3 p,float3 normal,float nl){
+    float3 to=light.origin.xyz-p;
+    float bias=.00055+length(to)*(.00048+.00073*(1-nl));
+    float4 clip=mul(float4(p+bias*normal,1),light.vp);
+    if(clip.w<=0 || clip.z<=0 || clip.z>=clip.w)return 0;
+    float3 ndc=clip.xyz/clip.w;
+    float cone=1-smoothstep(.76,1,max(abs(ndc.x),abs(ndc.y)));
+    if(cone<=0)return 0;
+    float2 uv=(ndc.xy*float2(.5,-.5)+.5)*light.tile.z+light.tile.xy;
+    float texel=renderPass.z;
+    uv=clamp(uv,light.tile.xy+texel*3,light.tile.xy+light.tile.z-texel*3);
+    float spread=texel*(.72+light.origin.w*2.5);
+    // Correct depth independently for each shadow tap on a sloping
+    // receiver. Otherwise low lanterns leave stripes across flat wood.
+    float incidence=dot(normal,to);
+    if(incidence<=.0001)return 0;
+    float2 slope=mul(float4(normal,0),light.vp).xy*float2(2,-2)
+        *light.tile.w/(light.tile.z*incidence);
+    float z=ndc.z-.000002-.78*texel*(abs(slope.x)+abs(slope.y));
+    float sum=shadow.SampleCmpLevelZero(comp,uv,z);
+    [unroll]for(int i=0;i<4;i++){
+        float2 offset=float2(i&1?1:-1,i&2?1:-1)*spread;
+        sum+=shadow.SampleCmpLevelZero(comp,uv+offset,z+dot(offset,slope));
+    }
+    return cone*sum*.2;
 }
 float hash(float2 p){
     float3 p3=frac(float3(p.xyx)*float3(.1031,.1030,.0973));
@@ -60,17 +136,12 @@ float3 brdf(float3 n,float3 v,float3 l,float3 base,float metal,float rough){
 float3 sky(float3 r,float rough){
     float3 color=lerp(float3(.085,.045,.021),float3(.25,.32,.42),smoothstep(-.4,.7,r.z));
     float top=smoothstep(.3-rough,.42+rough,r.z);
-    float window=pow(saturate(dot(r,normalize(float3(-.55,.64,.55)))),11.0);
-    color+=float3(.6,.82,1.1)*window*2+top*.22;
-    color+=float3(2.3,1.25,.48)*pow(saturate(dot(r,normalize(float3(.8,.3,.3)))),14);
-    color+=float3(.7,.63,.45)*smoothstep(.83-rough*.3,.96,abs(r.x));
-    return color;
+    return color+top*.12;
 }
 float4 mainPS(Vary i):SV_Target{
     uint kind=(uint)i.key.x,id=(uint)i.key.y;
     float3 p=i.w,v=normalize(eyeTime.xyz-p);
-    if(finish.y==0 && id==0 && p.y>.88 && kind!=25)discard;
-    if(id==18 && abs(eyeTime.x)>abs(p.x)-.18 && eyeTime.x*p.x>0)discard;
+    if(cutaway(p,kind,id))discard;
     if(id==18){
         kind=finish.y==0?25:finish.x==1?28:finish.x==2?23:finish.x==3?24:finish.x==4?30:8;
     }
@@ -80,7 +151,10 @@ float4 mainPS(Vary i):SV_Target{
         float3 d=abs(i.local)-i.halfSize+bevel;
         nn=normalize(sign(i.local)*max(0,d)+.00001*i.n);
     }
+    // Back wall scales vertically. Use its inverse transpose for normals.
+    if(id==17)nn.z/=body[0].x*body[0].x;
     float3 n=normalize(mul(float4(nn,0),model[id]).xyz);
+    float3 geometric=normalize(mul(float4(id==17?nn:i.n,0),model[id]).xyz);
     float2 uv=i.local.xy+i.local.z*float2(.27,.91);
     float grain=noise(uv*float2(90,1120));
     float slow=noise(uv*float2(8,55));
@@ -88,7 +162,7 @@ float4 mainPS(Vary i):SV_Target{
     float3 base=float3(.69,.73,.78);
     if(kind==1) {base=float3(.34,.41,.48);rough=.235;}
     if(kind==2) {base=float3(.92,.49,.13);rough=.24;}
-    if(kind==3) {base=float3(.15,.58,.62);rough=.12;metal=.61;}
+    if(kind==3) {base=float3(.08,.43,.53);rough=.065;metal=0;}
     if(kind==5) {base=float3(.37,.034,.017);rough=.40;metal=0;}
     if(kind==6){base=float3(.105,.094,.084);rough=.45;metal=.82;}
     if(kind==7 || kind==4){
@@ -108,7 +182,8 @@ float4 mainPS(Vary i):SV_Target{
         rough+=.18*(f-.5);
     }
     if(kind==8){
-        metal=0;rough=.84;float2 xy=p.xy+p.z*float2(.1,.94);
+        metal=0;rough=.84;float2 xy=id==18?p.yz:p.xy+p.z*float2(.1,.94);
+        if(id==18)xy.x+=.19*fmod(floor(xy.y*5.6),2);
         float a=.48*noise(xy*10)+.35*noise(xy*55)+.17*noise(xy*210);
         float mineral=hash(floor(xy*float2(2.7,5.6)));
         base=lerp(float3(.088,.095,.102),float3(.32,.285,.239),mineral)*(.15+a*a);
@@ -243,11 +318,11 @@ float4 mainPS(Vary i):SV_Target{
         rough=.76;metal=0;
     }
     if(kind==23 || kind==24){
-        float2 w=p.xz;
+        float2 w=id==18?p.yz:p.xz;
         metal=0;rough=.78;
         if(kind==24){
             float t=w.x*36+sin(w.y*4+w.x*3)+.3*sin(w.x*79);
-            n=normalize(float3(.83*cos(t),-1,.02));
+            n=normalize(geometric+(id==18?float3(0,.83*cos(t),.02):float3(.83*cos(t),0,.02)));
             base=float3(.215,.014,.026)*(.38+.62*smoothstep(-1,1,sin(t)))*(.8+.25*grain);
             if(abs(w.y-.06)<.012 || abs(w.y-.092)<.004)base*=float3(2.3,14,1.6);
         }else if(finish.x==1){
@@ -263,7 +338,8 @@ float4 mainPS(Vary i):SV_Target{
         }
     }
     if(kind==25){
-        float2 q=p.xz*3.3;
+        float3 along=id==18?float3(0,1,0):float3(1,0,0);
+        float2 q=float2(dot(p,along),p.z)*3.3;
         float2 cell=frac(q);
         bool turn=frac((floor(q.x)+floor(q.y))*.5)>.1;
         float u=turn?cell.y:cell.x;
@@ -271,7 +347,7 @@ float4 mainPS(Vary i):SV_Target{
         float shade=.19+.81*(1-abs(2*blade-1));
         float edge=min(min(cell.x,1-cell.x),min(cell.y,1-cell.y));
         float side=blade>.5?.54:-.54;
-        n=normalize(turn?float3(0,-1,side):float3(side,-1,0));
+        n=normalize(geometric+side*(turn?float3(0,0,1):along));
         base=float3(.128,.172,.205)*shade*(.25+.75*smoothstep(0,.036,edge));
         rough=.94;metal=0;
     }
@@ -299,75 +375,64 @@ float4 mainPS(Vary i):SV_Target{
         n=normalize(n+.27*float3(noise(rock*40)-.5,noise(rock*57)-.5,m-.45));
         metal=.11;rough=.2+.48*m;
     }
-    if(kind==9)return float4(1,.88,.54,1);
+    if(kind==9)return float4(1,.84+.06*sin(eyeTime.w*18+p.x*22),.42,1);
+    if(kind==32)return float4(1,.96,.85,1);
     base*=.81+.24*slow+.12*grain;
     rough+=.08*(grain-.5)+.045*(slow-.5);
-    float3 sun=normalize(float3(-.58,.54,1));
-    float vis=visibility(p+.0012*n);
-    float3 c=brdf(n,v,sun,base,metal,rough)*float3(1.18,1.65,2.29)*vis;
-    float ao=1;
-    if(kind==7 || kind==21 || kind==22){
-        ao*=.6+.4*saturate((.81-abs(p.y))*18)*saturate((1.32-abs(p.x))*18);
-        [loop]for(int j=1;j<17;++j){
-            float3 d=body[j].xyz-p;
-            ao*=1-body[j].w*.55*exp(-45*dot(d.xy,d.xy)-15*abs(d.z));
-        }
-    }
+    float ao=occlusion(i.p,p,geometric);
     float3 r=reflect(-v,n);
     float3 F=lerp(float3(.04,.04,.04),base,metal);
-    F+= (1-F)*pow(1-saturate(dot(n,v)),5);
-    c+=ao*((1-metal)*base*float3(.19,.24,.32)*(.66+.34*n.z)+sky(r,rough)*F*(.66-.36*rough));
-    [unroll]for(int k=0;k<2;k++){
-        float3 to=float3(k==0?1.49:-1.49,1.12,.36)-p;
-        float flicker=finish.y==0?0:1+.05*sin(eyeTime.w*13+k*5)+.033*sin(eyeTime.w*19+k);
-        float distToGlow=length(cross(v,to));
-        if(dot(v,to)>0 || dot(to,to)<.065)c+=float3(1,.36,.069)*flicker*(.46*exp(-distToGlow*13)+.14*exp(-distToGlow*4));
-        c+=ao*brdf(n,v,normalize(to),base,metal,max(.34,rough))*float3(1,.423,.128)*flicker*1.05/(.085+dot(to,to));
+    F+=(1-F)*pow(1-saturate(dot(n,v)),5);
+    // Diffuse bounce tint depends on the enclosure. Only indirect lighting
+    // is occluded here. The direct part has a shadow test per fixture.
+    float3 bounce=float3(.152,.172,.206);
+    if(finish.y==0)bounce=float3(.22,.256,.32);
+    else if(finish.x==1)bounce=float3(.31,.162,.077);
+    else if(finish.x==2)bounce=float3(.38,.359,.314);
+    else if(finish.x==3)bounce=float3(.25,.084,.071);
+    else if(finish.x==4)bounce=float3(.074,.17,.23);
+    float3 c=ao*((1-metal)*base*bounce*(.77+.23*n.z)+sky(r,rough)*F*(.58-.34*rough));
+    [loop]for(int k=0;k<int(renderPass.x);k++){
+        Light src=lights[k];
+        float3 to=src.origin.xyz-p;
+        float d2=dot(to,to);
+        if(src.origin.w<.05 && d2>1.21)continue;
+        float3 l=to*rsqrt(d2+.0000001);
+        float nl=dot(n,l);
+        if(nl<=0)continue;
+        float vis=visibility(src,p,geometric,nl);
+        if(vis<=0)continue;
+        float radius=src.origin.w;
+        float flux=vis/(d2+radius*radius);
+        if(radius<.05)flux*=1-smoothstep(.50,1.21,d2);
+        float spread=radius*rsqrt(d2+radius*radius);
+        float gloss=sqrt(rough*rough+.24*spread);
+        c+=brdf(n,v,l,base,metal,gloss)*src.energy.rgb*flux;
     }
-    float3 fire=float3(0,1.077,.30*body[0].x)-p;
-    fire.y+=finish.w;
-    float power=(finish.x==0?finish.y:0)*(1.05+.085*sin(12*eyeTime.w)+.045*sin(30*eyeTime.w));
-    c+=brdf(n,v,normalize(fire),base,metal,max(.34,rough))*float3(1,.323,.055)*power*1.85/(.05+dot(fire,fire));
-    if(p.y>1.08)c+=base*float3(1,.21,.035)*power*.19/(.13+dot(fire,fire));
-    float3 wick=float3(.38-abs(p.x),1.13+finish.w-p.y,1.051-sceneZ);
-    c+=finish.y*float3(1,.36,.045)*.026/(.024+dot(wick,wick));
-    if(kind==7 || kind==21 || kind==22)c*=ao;
-    // Broad window reflection on upright metalwork. Subtle hammer marks
-    // and radial tool tracks break up the bronze highlights.
-    if(kind==19 || kind==27 || kind==26 || kind==18){
-        float3 l=normalize(float3(.55,-1,.54));
-        float band=pow(saturate(dot(r,l)),14)+.55*pow(saturate(dot(r,normalize(float3(-.63,-1,.28)))),27);
-        c+=base*(.18+.55*band)*(.6+.4*abs(n.y));
-        c+=brdf(n,v,normalize(float3(.42,-1,.01)),base,metal,max(.36,rough))*float3(.48,.45,.38);
+    if(kind==3){
+        // Approximate a polished glass bead with a tinted transmitted lobe.
+        float3 through=refract(-v,n,1/1.52);
+        float edge=1-saturate(dot(n,v));
+        c+=ao*((1-F)*base*(.17+.75*saturate(-through.z))+F*sky(r,.035)*2.4);
+        c+=float3(.37,.8,1)*pow(edge,3);
     }
-    if(kind==21){
-        // Analytic reflection of the hearth and the leaded windows on the polished side.
-        float3 at=p+r*((1.45-p.y)/max(.08,r.y));
-        float2 window=abs(float2(abs(at.x)-1.37,at.z-.47));
-        float mask=(1-smoothstep(.25,.43,window.x))*(1-smoothstep(.34,.64,window.y));
-        if(finish.x<2 && finish.y>0)c+=float3(.028,.052,.083)*mask;
-        if(finish.y>0)c+=float3(.093,.024,.004)*power*exp(-dot(at.xz-float2(0,.3),at.xz-float2(0,.3))*6);
-    }
-    if(p.z>-.02 && abs(p.x)<1.4 && p.y<.835){
-        float2 w=p.xy-p.z*float2(-.57,.47);
-        float shafts=.48+.52*smoothstep(.045,.12,abs(frac(w.x*1.9+w.y*.46)-.5));
-        c*=.72+.38*shafts;
-    }
-    if(finish.y==0)c+=base*float3(.21,.264,.33)*(.68+.32*n.z);
-    if(kind==8 || kind==23 || kind==24)c*=.65+.35*smoothstep(-.1,.35,p.z);
-    if(finish.y>0){
-        if(finish.x==4){
-            c*=float3(.58,.77,.99);
-            float shaft=pow(saturate(.45+.42*sin(p.x*4.1-p.z+p.y*.6)+.19*noise(p.xz*4)),3);
-            c+=base*float3(.21,.66,.84)*(.22+shaft)*(.5+.5*abs(n.y));
-            if(kind==30)c+=float3(.015,.07,.095)*shaft;
-        }
-        if(finish.x==2)c+=base*float3(.34,.315,.275);
-        if(finish.x==1)c+=base*float3(.34,.174,.055)*(.68+.32*abs(n.y));
-        if(finish.x==3)c+=base*float3(.42,.097,.046);
-    }
-    float2 st=i.p.xy/float2(1280,720)-.5;
+    float2 st=i.p.xy/viewport.xy-.5;
     c*=1.04-1.10*dot(st,st);
     c=saturate((c*(2.51*c+.03))/(c*(2.43*c+.59)+.14));
     return float4(pow(c,.45454),1);
+}
+
+// A single full-screen triangle covers the client without a diagonal seam.
+Texture2D<float4> resolvedScene:register(t2);
+SamplerState smoothScene:register(s1);
+float4 scaleVS(uint id:SV_VertexID,out float2 uv:TEXCOORD0):SV_Position{
+    uv=float2((id<<1)&2,id&2);
+    return float4(uv*float2(2,-2)+float2(-1,1),0,1);
+}
+float4 scalePS(float4 pixel:SV_Position,float2 uv:TEXCOORD0):SV_Target{
+    // Smooth the interpolation weights while preserving contrast at texel centers.
+    float2 p=uv*viewport.xy-.5;
+    float2 w=frac(p);
+    float2 at=(floor(p)+.5+lerp(w,w*w*(3-2*w),.56))/viewport.xy;
+    return resolvedScene.SampleLevel(smoothScene,at,0);
 }

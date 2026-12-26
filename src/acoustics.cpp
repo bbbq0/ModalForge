@@ -7,8 +7,15 @@
 #include <iostream>
 #include <cstring>
 #include <xmmintrin.h>
+#include <chrono>
+#ifdef MF_HRTF_AVX
+#include <windows.h>
+#endif
 
 namespace scene {
+#ifdef MF_HRTF_AVX
+void convolveAVX(const float* samples,const float* current,const float* next,int taps,int count,float* output);
+#endif
 namespace {
 constexpr float air=343.f, invAir=rate/air;
 constexpr int taps=144,paths=7;
@@ -61,24 +68,28 @@ struct Surface {
         // on exposed FEM faces. Bin projected distances before the Fourier sum.
         const auto& m=*b.modes;const auto& grid=m.grid;
         modes=int(b.bank.tones.size());table.resize(az*el*modes);
+        if(!modes)return;
         bool shell=!grid.section.empty();
         if(modes>maxModes)throw std::runtime_error("Too many scene modes");
         std::vector<FaceSample> faces;
         faces.reserve(grid.faces.size());
         double size=b.spec.size;
+        // Free bars are thin screens. Retain the pressure jump between
+        // faces, including edge relief, instead of cancelling two monopole sheets.
+        bool screen=m.gong || b.spec.keyNote;
         if(shell)shellRadiation(b,faces);
         else for(int i=0;i<int(grid.faces.size());++i){
             auto& face=grid.faces[i];auto hit=faceHit(grid,i,.5,.5);
-            if(m.gong && (face.axis!=2 || face.sign!=1))continue;
+            if(screen && (face.axis!=2 || face.sign!=1))continue;
             auto& point=faces.emplace_back();
             point.p=B(float(hit.point.x()*size),float(hit.point.y()*size),float(hit.point.z()*size))-b.center;
             double area=size*size*grid.step[(face.axis+1)%3]*grid.step[(face.axis+2)%3];
             for(int j=0;j<modes;j++)point.flux[j]=float(area*face.sign*sample(m,b.bank.tones[j].column,hit)[face.axis]);
         }
         if(faces.empty())throw std::runtime_error("No radiating surface");
-        if(m.gong && !shell){
+        if(screen && !shell){
             // Thin open screen: solve the low-frequency normal-velocity
-            // boundary equation for the potential jump across the disc.
+            // boundary equation for the potential jump across a flat plate.
             // Piecewise-constant panels, collocated finite-part kernel
             // -1/(4 pi r^3), including the analytic self integral.
             int count=int(faces.size());
@@ -133,7 +144,7 @@ struct Surface {
                 }
                 double scale=1.204*omega/(4*pi);
                 auto& h=table[(j*az+i)*modes+n];
-                if(m.gong){
+                if(screen){
                     // Far-field double layer relative to the monopole sum.
                     scale*=k*(shell?1.:dir.z());
                     h={float(-re*scale),float(im*scale)};
@@ -147,6 +158,7 @@ struct Surface {
         for(auto& h:table){h.x*=gain;h.y*=gain;}
     }
     void sampleRay(B d,Transfer* result)const{
+        if(!modes)return;
         float u=float(std::atan2(d.y(),d.x())*(az/(2*pi))+az);
         float v=float((std::asin(std::clamp(d.z(),-1.f,1.f))/pi+.5)*(el-1));
         int i=int(u)%az,j=std::clamp(int(v),0,el-2);
@@ -162,7 +174,11 @@ struct Surface {
 // Approximate low/high energy absorption. Finishes are adjustable presets,
 // not measurements of a specific room.
 struct Bands {float lo,hi;};
-constexpr Bands absorption[]={{.025f,.055f},{.13f,.21f},{.08f,.12f},{.30f,.76f},{.042f,.16f}};
+constexpr Bands absorption[]={{.025f,.055f},{.13f,.21f},{.08f,.12f},{.30f,.76f},{.030f,.28f}};
+static float meanPath(const Room& r){
+    float w=r.size.x(),d=r.size.y(),h=r.size.z();
+    return 2*w*d*h/(w*d+w*h+h*d);
+}
 static Bands decay(const Room& r){
     float w=r.size.x(),d=r.size.y(),h=r.size.z();
     auto wall=absorption[int(r.walls)],floor=absorption[int(r.floor)],ceil=absorption[int(r.ceiling)];
@@ -170,15 +186,20 @@ static Bands decay(const Room& r){
     auto time=[&](float absorb){
         return std::clamp(-.161f*w*d*h/(S*std::log(1-absorb/S)),.12f,5.f);
     };
-    return {time(a*wall.lo+b*(floor.lo+ceil.lo)),time(a*wall.hi+b*(floor.hi+ceil.hi))};
+    Bands rt{time(a*wall.lo+b*(floor.lo+ceil.lo)),time(a*wall.hi+b*(floor.hi+ceil.hi))};
+    // Model low-frequency energy returning from connected side cavities.
+    // The high band loses energy on the rough exposed rock.
+    if(r.walls==Finish::Cave)rt.lo=std::min(5.f,1.48f*rt.lo);
+    return rt;
 }
 struct Reverb {
     // Eight orthogonal feedback delay lines. Delays scale with mean free path.
     struct Line {std::array<float,8192> data{};int pos=0,len=1;float low=0,gl=0,gh=0;};
     std::array<Line,8> lines;
+    float injection=.23f;
     void configure(const Room& r,Bands rt){
-        float w=r.size.x(),d=r.size.y(),h=r.size.z();
-        float flight=2*w*d*h/(w*d+w*h+h*d)*invAir;
+        float flight=meanPath(r)*invAir;
+        injection=r.walls==Finish::Cave?.39f:.23f;
         constexpr float factors[]={1.19f,1.37f,1.61f,1.94f,2.32f,2.78f,3.26f,3.73f};
         for(int k=0;k<8;++k){
             auto& l=lines[k];l.len=std::min(8191,int(flight*factors[k])|1);
@@ -199,7 +220,7 @@ struct Reverb {
                 auto& l=lines[k];
                 l.low+=.17f*(t[k]-l.low);
                 if(std::abs(l.low)<1.e-20f)l.low=0;
-                float s=.35355339f*(l.gh*t[k]+(l.gl-l.gh)*l.low)+.23f*send[i];
+                float s=.35355339f*(l.gh*t[k]+(l.gl-l.gh)*l.low)+injection*send[i];
                 l.data[l.pos]=std::abs(s)<1e-16f?0.f:s;
                 l.pos=(l.pos+1==l.len?0:l.pos+1);
             }
@@ -246,7 +267,7 @@ struct Path {
     bool ready=false;
     B previousDir{0,0,0};
     void run(const Manikin& bank,const Ray& ray,const Pressure& field,int channel,const Listener& listener,
-             float* out,float* send){
+             float* out,float* send,float priorDistance=0){
         float goal=std::min(float(capacity-2),ray.distance*invAir);
         if(!lastDelay)lastDelay=goal;
         float step=(goal-lastDelay)/frames;
@@ -259,7 +280,10 @@ struct Path {
             float s=delay[j]+(d-n)*(delay[(j-1)&(capacity-1)]-delay[j]);
             cursor=(cursor+1)&(capacity-1);
             low+=.17f*(s-low);
-            float v=(ray.reflection.hi*s+(ray.reflection.lo-ray.reflection.hi)*low)*(.60f/std::max(.35f,d/invAir));
+            // A scattered return has already travelled the first image path.
+            float distance=d/invAir;
+            float spread=priorDistance>0?priorDistance/(priorDistance+distance):.60f/std::max(.35f,distance);
+            float v=(ray.reflection.hi*s+(ray.reflection.lo-ray.reflection.hi)*low)*spread;
             if(std::abs(v)<1e-12f)v=0;
             history[taps+i]=v;peak=std::max(peak,std::abs(v));
             if(channel)send[i]+=v;
@@ -275,7 +299,16 @@ struct Path {
                 if(!ready){previous=next;ready=true;}
                 // Vectorize four adjacent FIR outputs and interpolate filter
                 // coefficients every eight samples when the head or source moves.
-                alignas(16) float ears[2][frames];
+                alignas(32) float ears[2][frames];
+#ifdef MF_HRTF_AVX
+                // Windows checks CPU and OS support. Other CPUs run the SSE path.
+                static const bool wide=IsProcessorFeaturePresent(PF_AVX_INSTRUCTIONS_AVAILABLE)!=FALSE;
+                static_assert(frames%8==0);
+                if(wide){
+                    for(int ear=0;ear<2;++ear)
+                        convolveAVX(history+taps,previous.h[ear],move?next.h[ear]:nullptr,taps,frames,ears[ear]);
+                }else
+#endif
                 for(int ear=0;ear<2;++ear)for(int i=0;i<frames;i+=8){
                     if(!move && i+16<=frames){
                         __m128 a=_mm_setzero_ps(),b=a,c=a,d=a;
@@ -316,6 +349,27 @@ struct Path {
         std::copy_n(history+frames,taps,history);
     }
 };
+// Irregular second and higher order returns. Start with the six summed
+// first arrivals before ear filtering. Each return gets its own propagation
+// delay and head-relative direction. Never recirculate these into the send.
+struct CaveReturns {
+    static constexpr int count=6;
+    std::array<Path,count> routes;
+    Pressure field;
+    void mix(const Manikin& bank,const Listener& head,const Room& room,float* send,float* out){
+        static const B facets[count]={
+            B(-.87f,.32f,.38f),B(.69f,-.48f,.54f),B(.36f,.88f,-.24f),
+            B(-.43f,-.75f,.50f),B(.91f,.32f,.27f),B(-.32f,.68f,.66f)};
+        constexpr float flights[count]={1.47f,2.19f,2.83f,3.61f,4.59f,5.73f};
+        float path=meanPath(room);
+        for(int i=0;i<frames;++i)field.signal[i][0]=send[i];
+        for(int k=0;k<count;++k){
+            auto dir=headDirection(head,(facets[k]*room.size).normalized());
+            Ray ray{dir,B(0,0,0),path*flights[k],{.53f,.10f}};
+            routes[k].run(bank,ray,field,0,head,out,send,1.6f*path);
+        }
+    }
+};
 #include "soundboard.inl"
 #include "friction.inl"
 struct Emitter {
@@ -325,6 +379,7 @@ struct Emitter {
     std::array<Path,paths> routes;
     unsigned generation=0;
     bool active=false;
+    int silentFrames=0;
     explicit Emitter(const Body& body):surface(body){}
     void prepare(const Body& body,const Room& room,const Ray* rays){
         auto inv=body.rigid->getWorldTransform().getBasis().transpose();
@@ -365,16 +420,40 @@ struct Emitter {
 
 struct Engine final:AcousticEngine {
     Soundboard desk;
-    void resetDesk()override{for(auto& t:desk.modes)t.x=t.y=0;desk.running=false;}
-    void deskImpulse(B p,double impulse,bool hide)override{desk.strike(p,impulse,hide);}
+    std::unique_ptr<Soundboard> facing[2];
+    void resetDesk()override{
+        desk.clear();
+        for(auto& part:facing)if(part)part->clear();
+    }
+    void deskForce(B p,const float* f)override{desk.rub(p,f);}
+    void stoneRoll(B from,B to,const float* f)override{
+        if(facing[0])facing[0]->rolling(from,to,f);
+    }
+    void deskImpulse(B p,double impulse,bool hide,double duration)override{
+        desk.strike(p,impulse,hide);
+        if(duration>0 && facing[hide]){
+            // A heavy landing can combine several supports in one Bullet
+            // event. Cap the local point pickup above a marble-sized hit.
+            // The shared panel and contact solver retain the full impulse.
+            double extra=std::max(0.,impulse-.20);
+            double local=std::min(.20,impulse)+extra/(1.+extra/.60);
+            facing[hide]->strike(p,local,hide,duration);
+        }
+    }
     Manikin bank;
     std::vector<std::unique_ptr<Emitter>> emitters;
     std::unique_ptr<Reverb> late;
+    std::unique_ptr<CaveReturns> cave;
     Room oldRoom;
     int focus=0;
     int previousSolo=-2,previousMode=-2;
     explicit Engine(const Sim& sim,const fs::path& root):bank(root){
         for(auto& body:sim.bodies)emitters.push_back(std::make_unique<Emitter>(*body));
+        if(sim.marble>=0 || sim.script.splitDesk){
+            using Layer=Soundboard::Layer;
+            facing[0]=std::make_unique<Soundboard>(sim.script.splitDesk?Layer::Stone:Layer::Timber);
+            if(sim.script.splitDesk && sim.marble>=0)facing[1]=std::make_unique<Soundboard>(Layer::Leather);
+        }
     }
     float meters[2]{-100,-100};
     void render(Sim& sim,float* out)override{
@@ -387,6 +466,7 @@ struct Engine final:AcousticEngine {
             previousSolo!=sim.soloBody || previousMode!=sim.soloMode;
         if(changed){
             late=std::make_unique<Reverb>();late->configure(room,rt);oldRoom=room;
+            cave=room.reflections && room.walls==Finish::Cave?std::make_unique<CaveReturns>():nullptr;
             previousSolo=sim.soloBody;previousMode=sim.soloMode;
             meters[0]=meters[1]=-100;
         }
@@ -404,9 +484,15 @@ struct Engine final:AcousticEngine {
             if(changed || e.generation!=body.generation){
                 for(auto& route:e.routes)route=Path{};
                 e.rub=Rub{};e.rub.seed=271828183u+uint32_t(id)*333337u;
-                e.active=false;e.generation=body.generation;
+                e.active=false;e.silentFrames=0;e.generation=body.generation;
             }
             body.flash*=.92f;
+            // Unplayed suspended bars have no pre-roll, radiation or delayed
+            // history. Skip the empty paths until a real drive arrives.
+            if(body.spec.keyNote && body.pulses.empty() && body.forces.empty() && sim.soloBody<0 &&
+               ((!e.active && body.lastTick<0) || (e.silentFrames>rate/4 && body.lastTick!=sim.tick))){
+                body.level=0;continue;
+            }
             B pos=body.rigid->getCenterOfMassPosition();
             Ray rays[paths];
             for(int k=0;k<paths;++k)rays[k]=traceRay(pos,head,room,k);
@@ -415,7 +501,28 @@ struct Engine final:AcousticEngine {
             if(hear)e.prepare(body,room,rays);
             int16_t pcm[frames*2];
             body.synth->block(pcm,frames,solo,&body.support,&body.forces,hear?&e.field:nullptr);
-            if(hear && sim.soloBody<0)e.rub.run(body,e.field,sim.script.deskSound?&desk:nullptr);
+            if(body.spec.keyNote){
+                // Flush delays and the FIR before sleeping a previously played key.
+                bool silent=true;
+                for(double level:body.synth->envelope())if(level!=0){silent=false;break;}
+                e.silentFrames=silent?std::min(rate,e.silentFrames+frames):0;
+            }
+            // Add each side of a collision before distance, delay and HRTF.
+            if(hear && !body.pulses.empty() && sim.soloBody<0){
+                using Clock=std::chrono::steady_clock;
+                auto start=profile?Clock::now():Clock::time_point{};
+                for(int j=0;j<(room.reflections?paths:1);++j){
+                    float pressure[frames]{};
+                    body.projectAcceleration(rays[j].departing,pressure);
+                    for(int i=0;i<frames;++i)e.field.signal[i][j]+=pressure[i];
+                }
+                if(profile){
+                    pulseUs+=std::chrono::duration<double,std::micro>(Clock::now()-start).count();
+                    ++pulseBlocks;
+                }
+            }
+            if(hear && sim.soloBody<0)e.rub.run(body,e.field,sim.script.deskSound?&desk:nullptr,
+                    sim.script.splitDesk?facing[0].get():nullptr);
             float rms=0;
             if(hear)for(auto& sample:e.field.signal)rms+=sample[0]*sample[0];
             float magnitude=std::sqrt(rms/frames)/std::max(.35f,rays[0].distance);
@@ -444,6 +551,8 @@ struct Engine final:AcousticEngine {
             emitters[focus]->pattern(body,view,sim.soloBody==focus?sim.soloMode:-1);
         }
         desk.mix(bank,head,room,sim.script.deskSound && sim.soloBody<0,changed,out,send);
+        for(auto& part:facing)if(part)part->mix(bank,head,room,sim.script.deskSound && sim.soloBody<0,changed,out,send);
+        if(cave)cave->mix(bank,head,room,send,out);
         if(room.reflections)late->mix(send,out);
         for(int j=0;j<2;++j){
             double rms=0;

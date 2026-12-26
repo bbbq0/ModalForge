@@ -1,7 +1,7 @@
 p.label(L"ModalForge",73,38,24,text,true);
         p.label(L"EIGENMODE INSPECTOR     /     F11  FULL SCREEN",236,41,12,quiet,false,0,true);
         button(1,793,20,129,38,L"Open mesh",false,!drop&&!workshop);
-        button(2,934,20,140,38,L"Export WAV",true,ready()&&!drop&&!workshop);
+        button(2,934,20,140,38,L"Export WAV",true,ready()&&!drop&&!workshop&&!ultrasonic);
         p.stroke(26,78,1074,78,line);
         p.box(26,94,752,393,panel);
         for(int y=162;y<452;y+=20)for(int x=42;x<771;x+=20)p.dot(float(x),float(y),.85f,0xff324048);
@@ -12,7 +12,7 @@ p.label(L"ModalForge",73,38,24,text,true);
         button(8,470,107,199,36,workshop?L"Choose live object  ▾":L"Choose object  ▾",false,true);
         button(9,679,107,78,36,L"Next  ›");
         if(model)sceneView(p);
-        p.label(drop?L"Desk contacts   /   Gold points drive sound":L"Click to hit   /   Right-drag to rotate",46,465,13,quiet);
+        p.label(ultrasonic?L"Visual only   /   Right-drag to rotate":drop?L"Desk contacts   /   Gold points drive sound":L"Click to hit   /   Right-drag to rotate",46,465,13,quiet);
         p.label(L"Node",535,465,12,quiet);
         for(int i=0;i<60;++i){
             int a=std::min(i,30),b=std::max(0,i-30);
@@ -26,9 +26,9 @@ p.label(L"ModalForge",73,38,24,text,true);
         modes(p);
         bool on=ready();
         button(30,46,526,33,39,L"‹",false,on);button(31,283,526,33,39,L"›",false,on);
-        button(32,333,526,104,39,L"Hear mode",false,on);
-        button(33,446,526,76,39,solo?L"Solo on":L"Solo",solo,on);
-        button(34,531,526,126,39,response?L"Impact motion":L"Mode shape",response,on);
+        button(32,333,526,104,39,ultrasonic?L"Visual only":L"Hear mode",false,on && !ultrasonic);
+        button(33,446,526,76,39,solo?L"Solo on":L"Solo",solo,on && !ultrasonic);
+        button(34,531,526,126,39,response?L"Impact motion":L"Mode shape",response,on && !ultrasonic);
         button(35,666,526,91,39,freeze?L"Animate":L"Freeze",freeze,on);
         p.box(797,94,277,704,panel);
         if(workshop){
@@ -51,8 +51,8 @@ p.label(L"ModalForge",73,38,24,text,true);
             p.stroke(817,418,1054,418,line);
             p.label(L"Drag or tap in the workshop",817,451,15,text,true);
             p.label(L"to follow a different object.",817,476,15,quiet);
-            p.label(L"Solo isolates this body and mode.",817,518,14,quiet);
-            p.label(L"Hear mode pauses the scene.",817,542,14,quiet);
+            p.label(ultrasonic?L"Modes exceed the audible range.":L"Solo isolates this body and mode.",817,518,14,quiet);
+            p.label(ultrasonic?L"Hear the surface the marble hits.":L"Hear mode pauses the scene.",817,542,14,quiet);
             button(43,817,583,113,38,L"Top hit  −Z");button(42,941,583,113,38,L"Side hit  Y");
             button(36,817,640,237,45,L"Toss object",true);
             button(38,817,710,113,41,paused?L"Resume":L"Pause");button(44,941,710,113,41,L"Replay");
@@ -119,15 +119,22 @@ p.label(L"ModalForge",73,38,24,text,true);
             row(16,404,L"Contact softness",fmt(ctl.softness,3)+L" ms");
             row(18,469,L"Damping",fmt(ctl.loss,2)+L" ×");
             row(20,534,L"Output gain",fmt(20*std::log10(ctl.gain),1)+L" dB");
+            if(ultrasonic){
+                p.label(L"Above 20 kHz",817,631,16,amber,true);
+                p.label(L"The glass vibrates above hearing.",817,667,14,quiet);
+                p.label(L"Open Marble.cmd to hear",817,711,14,text);
+                p.label(L"the ceramic plate respond.",817,735,14,text);
+            }else{
             button(43,817,608,113,35,L"Top hit  −Z",false,on);
             button(42,941,608,113,35,L"Side hit  Y",false,on);
             button(3,817,663,237,44,L"Strike    [ Space ]",true,on);
             button(36,817,724,237,45,L"Drop on desk",false,on);
+            }
         }
         if(!message.empty())p.label(message.substr(0,73),29,819,12,amber);
         else if(on){
             p.dot(32,819,3,teal);
-            p.label(L"48 kHz   /   "+std::to_wstring(bank.tones.size())+L" modes   /   "+(solo?L"Solo":L"Full mix")+L"   /   "+(workshop?L"Live workshop":drop?L"Bullet contacts":L"Free body"),44,819,12,quiet,false,0,true);
+            p.label(L"48 kHz   /   "+std::to_wstring(bank.tones.size())+L" modes   /   "+(ultrasonic?L"Visual only":solo?L"Solo":L"Full mix")+L"   /   "+(workshop?L"Live workshop":drop?L"Bullet contacts":L"Free body"),44,819,12,quiet,false,0,true);
         }
         p.label(L"DISPLAY   0.72 Hz   /   MOTION MAGNIFIED",1074,819,12,quiet,false,2,true);
     }
