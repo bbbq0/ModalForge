@@ -1,0 +1,11 @@
+# Polymer ball traversing a free ceramic dish. Both can move and resonate.
+duration 5
+# Linear gain for the quiet continuous force channel only.
+rolling_gain 420
+# Monitor gain after radiation and the room, independent of contact forces.
+pressure_gain 24
+body plate plate.obj Ceramic 0.28 56 0 0 0.016 0
+dish_bands plate
+body ball ball.obj Polymer 0.052 14 0.093 0 0.043 0
+launch ball 0 0 -0.04 0.42 0
+listener 0 -0.44 0.36 0 -36 0.0875 0.065

@@ -1,0 +1,38 @@
+# World units are metres, Z up. Angles are in degrees.
+duration 8
+split_desk
+desk_sound 1
+mallet_ms 1.0
+# body id mesh material length grid center_x center_y center_z yaw
+body fork fork.obj Brass 0.62 32 -0.55 0.44 0.22 -18
+body hoop ring.obj Steel 0.43 24 -1.04 0.055 0.2152 0
+round_hoop hoop
+launch hoop -90 0 1.06 0 0
+spin hoop 0 4.930233
+body bar bar.obj Wood 0.66 24 -0.33 -0.28 0.47 16
+body key bar.obj Aluminum 0.48 24 0.58 -0.35 0.64 -35
+body rim ring.obj Brass 0.31 24 0.85 0.43 0.83 0
+body plate plate.obj Ceramic 0.28 56 -0.90 -0.35 0.22 0
+launch plate 0 82 0 0 0
+spin plate 21 -2
+body gong tam-tam.shell Bronze 1.00 32 -0.765 0.59 0.675 0
+launch gong 90 0 0 0 0
+suspend gong
+# at seconds impulse id normalized_local_xyz world_impulse_xyz
+at 0.78 impulse gong 0.59 0.48 1 0 2.6 0
+at 1.20 impulse fork 0.94 0.12 1 2 -1 4.8
+at 1.75 impulse bar 0.82 0.35 1 0.95 1.6 1.85
+at 2.20 impulse hoop 0.12 0.5 1 -0.5 -1 2.2
+at 2.85 grab key 0.78 0.5 0.5 0.63 -0.22 0.29
+at 3.15 move 0.44 0.04 0.54
+at 3.47 move 0.13 0.20 0.34
+at 3.63 release
+at 4.36 impulse rim 0.96 0.50 1 -1.2 0 1.65
+at 0.7 orbit 42
+at 1.8 finish Timber
+at 2.1 orbit -42
+at 3.3 finish Cave
+at 4.4 orbit 0
+at 4.95 finish Plaster
+at 6.0 finish Drapes
+at 7.0 finish Dry

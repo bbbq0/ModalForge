@@ -1,0 +1,9 @@
+duration 2.5
+split_desk
+desk_sound 1
+body test bar.obj Aluminum 0.38 24 0.62 -.32 .016 0
+at .40 grab test .5 .5 .5 0.62 -.32 .011
+at .55 move 0.62 -.09 .009
+at .86 move 0.62 .12 .009
+at 1.12 move 0.62 .37 .009
+at 1.48 release

@@ -1,0 +1,11 @@
+MIT Media Laboratory, Copyright 1994.
+Bill Gardner and Keith Martin, “HRTF Measurements of a KEMAR Dummy-Head
+Microphone”, MIT Media Lab Machine Listening Group, 1994.
+https://sound.media.mit.edu/resources/KEMAR.html
+Source archive https://sound.media.mit.edu/resources/KEMAR/compact.zip
+
+MIT permits unrestricted use provided the authors are cited in research
+or commercial applications. Please retain this citation.
+ModalForge uses the compact measured stereo responses, resampled to 48 kHz
+with prepare.py. Negative azimuths are obtained by swapping ears. The
+prepared file is local and requires no network access during playback.

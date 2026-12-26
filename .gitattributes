@@ -1,0 +1,9 @@
+* text=auto
+*.cmd text eol=crlf
+*.obj text
+*.scene text
+*.shell text
+*.bin binary
+*.png binary
+*.wav binary
+vendor/** linguist-vendored

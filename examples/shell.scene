@@ -1,0 +1,9 @@
+# Rolled bronze shell with a rigid-body swing axis. G / J / K strike three radii.
+duration 4
+gong_modes 80
+gong_low_hz 5
+mallet_ms 0.38
+body gong bronze.shell Bronze 0.56 32 0 0.35 0.64 0
+launch gong 90 0 0 0 0
+suspend gong
+at 0.25 impulse gong 0.50 0.50 1 0 2.60 0

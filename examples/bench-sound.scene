@@ -1,0 +1,7 @@
+# Isolated impact on the polished stone side of the worktop.
+duration 2
+split_desk
+desk_sound 1
+body test bar.obj Aluminum 0.38 24 -0.45 -.12 .28 -14
+launch test 0 8 .2 .05 -.4
+listener 0 -.88 .46 0 -22 .0875 .065

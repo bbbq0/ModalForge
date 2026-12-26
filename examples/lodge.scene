@@ -1,0 +1,7 @@
+duration 2
+room 4.2 3.8 2.8 Timber Timber Timber
+split_desk
+desk_sound 1
+body bar bar.obj Wood .52 24 -.42 -.24 .32 18
+body key bar.obj Aluminum .38 24 .57 .22 .32 -12
+at .12 orbit -36

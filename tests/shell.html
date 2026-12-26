@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ModalForge • The shape of a strike</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0 auto;background:#101b21;color:#e7ecec;font:16px/1.55 'Segoe UI',sans-serif;max-width:1040px;padding:4vw 22px 6vw}
+h1,h2,p{margin:0 0 12px}h1{font:clamp(34px,5vw,58px) Georgia}h2{font:28px Georgia}
+small,footer,p{color:#b2c3c8}small{font-size:14px}header,p{max-width:780px}
+b,output{color:var(--t,#ecc17e);font-variant-numeric:tabular-nums}header b{letter-spacing:.16em;font-size:13px}
+nav{display:flex;gap:8px;flex-wrap:wrap;margin:24px 0 15px}
+button{font:inherit;padding:7px 16px;cursor:pointer;background:#18272e;border-radius:22px;border:1px solid #455a63;color:inherit}
+button[aria-pressed=true],button:hover{color:#132329;background:#d9e5e7}
+section{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+article{background:#192930;border-radius:14px;padding:22px;min-width:0;border-top:2px solid var(--t,#efbc75)}
+article:nth-child(2){--t:#76d9c4}
+svg,audio{width:100%;display:block}audio{height:40px;margin-top:16px}output{display:block;font-size:clamp(23px,3vw,32px)}
+svg text{font:13px 'Segoe UI',sans-serif;fill:#b2c3c8}svg .line{stroke:var(--t,#efbc75);fill:none;stroke-linecap:round;stroke-linejoin:round}
+footer{margin:14px 0 32px;font-size:14px}#bench{margin-top:18px}
+@media(max-width:740px){section{grid-template-columns:1fr}button{font-size:14px;padding:6px 10px}}
+</style>
+<header><b>MODALFORGE &nbsp; / &nbsp; LISTENING STUDY</b>
+<h1>The shape of a strike</h1>
+<p>Two bronze gongs, each 560 mm across. Listen for the deep falling note of the flat disc and the steadier ring of the formed shell. Both strikes use the same impulse and mallet width. Try headphones at moderate volume.</p></header>
+<nav aria-label="Strike comparison"></nav>
+<section id="gongs"></section>
+<footer>Each curve follows one vibration mode. The dashed line marks its resting frequency. Vertical scales adapt to each trace. The values compare 300 ms windows starting 20 ms and 2.55 s after impact. Brightness is summarized by the power-weighted spectral centroid of the stereo recording. All gong clips use dry KEMAR headphones with the original render levels. The cross sections exaggerate depth.</footer>
+<h2>What does the desk contribute?</h2>
+<p>One aluminum bar drops onto polished stone. Listen for a low thump under the metallic impact when the supporting panel vibrates. Both recordings use the same room and collision simulation.</p>
+<section id="bench"></section>
+<footer>The percentages measure the share of the stereo signal’s spectral energy from 30 Hz up to 180 Hz. These simulations use an estimated wood panel and a relative listening gain. No measured gong or desk was used for calibration.</footer>
+<script>
+const {clips,desk,profile}=PAYLOAD;
+const nav=document.querySelector("nav"),gongs=document.querySelector("#gongs");
+function chart(c){
+ const lo=Math.min(c.rest,...c.hz), hi=Math.max(c.rest,...c.hz), pad=Math.max(.022,(hi-lo)*.15);
+ const y=v=>18+104*(hi+pad-v)/(hi-lo+2*pad);
+ const points=c.hz.map((v,i)=>(62+i*340/84)+","+y(v)).join(" ");
+ return '<svg viewBox="0 0 414 154" aria-label="Frequency over time">'+[hi+pad,lo-pad].map((v,i)=>'<text x="0" y="'+(23+104*i)+'">'+v.toFixed(2)+'</text><path stroke="#374f58" d="M62 '+(18+104*i)+'h340"/>').join("")+
+ '<path stroke="#9caeb4" stroke-dasharray="4 4" d="M62 '+y(c.rest)+'h340"/><polyline class="line" stroke-width="2.6" points="'+points+'"/><text x="62" y="146">0.17 s</text><text x="402" text-anchor="end" y="146">3.53 s</text></svg>'
+}
+function shape(shell){
+ const half=shell?profile:[[0,0,3.6],[280,0,3.6]],pts=half.slice(1).reverse().map(([r,z,t])=>[-r,z,t]).concat(half);
+ return '<svg viewBox="0 0 414 78" aria-hidden="true">'+pts.slice(1).map(([r,z,t],i)=>'<line class="line" stroke-width="'+(1.7*t)+'" x1="'+(207+.70*pts[i][0])+'" y1="'+(28-1.55*pts[i][1])+'" x2="'+(207+.70*r)+'" y2="'+(28-1.55*z)+'"/>').join("")+'</svg>';
+}
+function player(c,label){return '<audio controls preload="none" aria-label="'+label+'" src="data:audio/wav;base64,'+c.sound+'"></audio>'}
+document.addEventListener("play",e=>{for(let a of document.querySelectorAll("audio"))if(a!==e.target)a.pause()},true);
+function select(i){
+ for(let a of document.querySelectorAll("audio"))a.pause();
+ [...nav.children].forEach((b,j)=>b.setAttribute("aria-pressed",i===j));
+ gongs.innerHTML=clips.slice(2*i,2*i+2).map((c,j)=>{
+ const title=j?'Rolled shell':'Flat disc';
+ return '<article><h2>'+title+'</h2><small>'+ (j?'6.42 kg · 2.22–3.60 mm · curved':'7.88 kg · 3.60 mm · uniform')+'</small>'+shape(j)+
+ '<small>Mode '+c.mode+' &nbsp; / &nbsp; '+c.rest.toFixed(2)+' Hz at rest</small><output>'+c.early.toFixed(2)+' → '+c.late.toFixed(2)+' Hz</output>'+chart(c)+
+ '<small>Centroid &nbsp; '+Math.round(c.centroid)+' Hz</small>'+player(c,title)+'</article>'
+ }).join("");
+}
+["Center · 3.2 N·s","Center · 0.5 N·s","88% radius · 3.2 N·s","Linear center · 3.2 N·s"].forEach((label,i)=>{let b=document.createElement("button");b.textContent=label;b.onclick=()=>select(i);nav.append(b)});
+select(0);
+document.querySelector("#bench").innerHTML=desk.map((c,i)=>{let title=i?"Bar and desk":"Bar alone";return '<article><h2>'+title+'</h2><b>'+c.low.toFixed(3)+'%</b> in the low band'+player(c,title)+'</article>'}).join("");
+</script></html>

@@ -1,0 +1,10 @@
+# listener x y z yaw pitch head_radius ear_height
+duration 6
+listener 0 -0.64 0.33 0 -22 0.0875 0.065
+body left bar.obj Aluminum 0.48 24 -0.88 -0.27 0.020 0
+body right bar.obj Aluminum 0.48 24 0.88 -0.27 0.020 0
+at 0.30 impulse left 0.91 0.16 1 0 0 -0.65
+at 1.45 impulse right 0.91 0.16 1 0 0 -0.65
+at 2.82 look 180 -22 0
+at 3.12 impulse left 0.91 0.16 1 0 0 -0.65
+at 4.36 impulse right 0.91 0.16 1 0 0 -0.65

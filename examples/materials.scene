@@ -1,0 +1,13 @@
+duration 5
+body a bar.obj Aluminum 0.48 24 -0.72 0.2 0.021 0
+body b bar.obj Steel 0.48 24 0 0.2 0.021 0
+body c bar.obj Brass 0.48 24 0.72 0.2 0.021 0
+body d bar.obj Wood 0.48 24 -0.72 -0.2 0.021 0
+body e bar.obj Glass 0.48 24 0 -0.2 0.021 0
+body f bar.obj Polymer 0.48 24 0.72 -0.2 0.021 0
+at 0.25 impulse a 0.91 0.3 1 0 0 -0.35
+at 0.95 impulse b 0.91 0.3 1 0 0 -0.35
+at 1.65 impulse c 0.91 0.3 1 0 0 -0.35
+at 2.35 impulse d 0.91 0.3 1 0 0 -0.35
+at 3.05 impulse e 0.91 0.3 1 0 0 -0.35
+at 3.75 impulse f 0.91 0.3 1 0 0 -0.35

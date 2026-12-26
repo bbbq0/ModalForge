@@ -1,0 +1,23 @@
+# Work products and local inventory
+/build/
+/dist/
+/output/
+/CONTENTS.md
+/package.ps1
+.vs/
+.vscode/
+*.user
+*.log
+*.pdb
+__pycache__/
+*.pyc
+# Retain the runtime subsets of vendored distributions.
+/vendor/kemar/compact.zip
+/vendor/eigen-3.4.0/*
+!/vendor/eigen-3.4.0/Eigen/
+!/vendor/eigen-3.4.0/COPYING*
+/vendor/spectra-1.1.0/*
+!/vendor/spectra-1.1.0/include/
+!/vendor/spectra-1.1.0/LICENSE
+!/vendor/spectra-1.1.0/AUTHORS.md
+/vendor/*.tar.gz
