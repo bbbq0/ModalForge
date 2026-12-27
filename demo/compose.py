@@ -74,6 +74,8 @@ def shadeMask(stops):
 black=Image.new('RGB',(W,H),'#020D12')
 shade=shadeMask([(0,246),(180,220),(370,173),(585,0),(1200,0),(1390,140),(1510,216),(1700,240),(1919,253)])
 shallow=shadeMask([(0,250),(172,219),(357,191),(510,35),(650,0),(1180,0),(1370,90),(1530,190),(1640,235),(1919,254)])
+octave_shade=shadeMask([(0,150),(555,0),(1220,0),(1600,60),(1919,146)])
+fade_black=Image.new('RGB',(W,H))
 def heading(label,number,chapter):
     waveicon(72,117,.84)
     text(135,114,'ModalForge',39,white,'heavy')
@@ -165,21 +167,26 @@ def paint(c,f):
     s=c['name'];t=f/fps;q=f/(c['n']-1)
     img=bg(c,f,t,q)
     modes=s in ('mode1','mode2','top','side')
-    img=Image.composite(black,img,shallow if modes or s in ('bounce','stone','hide') else shade)
+    mask=shallow if modes or s in ('bounce','stone','hide') else shade
+    if s=='end':mask=octave_shade
+    img=Image.composite(black,img,mask)
     pen=ImageDraw.Draw(img)
     common=True
-    if s in ['open','end']:
+    if s=='open':
         waveicon(78,147,1.03)
         text(161,142,'PHYSICS  /  SOUND',32,mint,'mono')
         text(70,302,'ModalForge',165,white,'big','lm',940)
-        title='Real-time sound from 3D objects' if s=='open' else 'Full octave in the castle chamber'
-        text(79,452,title,50,white if s=='open' else mint,'reg','lm',920)
-        if s=='open':
-            rect(325,1344,430,104,ink,48)
-            headphones(380,1396)
-            text(426,1394,'HEADPHONES',37,mint,'mono')
-        else:
-            # Use actual projected centres and scheduled impulses for all keys.
+        text(79,452,'Real-time sound from 3D objects',50,white,'reg','lm',920)
+        rect(325,1344,430,104,ink,48)
+        headphones(380,1396)
+        text(426,1394,'HEADPHONES',37,mint,'mono')
+        common=False
+    elif s=='end':
+        # Follow the projected keys, then leave the instrument alone for the decay.
+        last=rack_notes[-1][0]
+        fade=ease((t-last-.55)/.22)
+        if fade<1:
+            plain=img.copy() if fade else None
             for j,(onset,note) in enumerate(rack_notes):
                 age=t-onset
                 x,y=row[2+j*2:4+j*2]
@@ -187,9 +194,7 @@ def paint(c,f):
                 active=0<=age<.55
                 rect(x-37,1245,74,64,gold if active else ink,12)
                 text(x,1276,note,38,ink if active else muted,'heavy' if active else 'mono','mm')
-            text(540,1455,'Try the workshop',72,white,'big','mm')
-            text(540,1576,'github.com/bbbq0/ModalForge',46,mint,'mono','mm')
-            text(540,1709,'C++    /    BULLET    /    48 kHz STEREO',29,muted,'mono','mm')
+            if fade:img=Image.blend(img,plain,fade)
         common=False
     elif s=='gong':
         heading('A single strike',1,'Tap')
@@ -339,7 +344,7 @@ def paint(c,f):
         opacity=min(1.,.23+f/5)
         if s=='open':opacity=.25+.75*ease(f/10)
         if opacity<1:img=Image.blend(black,img,opacity)
-    if s=='end' and q>.83:img=Image.blend(img,black,ease((q-.83)/.17))
+    if s=='end' and q>.85:img=Image.blend(img,fade_black,ease((q-.85)/.15))
     return img
 
 def preview():

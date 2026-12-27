@@ -2,15 +2,15 @@
 
 Strike a bronze gong, roll a glass marble across stone or play a suspended xylophone. ModalForge computes the sound from the motion and vibration of the objects. The same C++ simulation drives the Windows workshop and offline stereo renders.
 
-**[Download for Windows x64](https://github.com/bbbq0/ModalForge/releases/latest/download/ModalForge-Windows-x64.zip)** · [What’s new in 1.1](https://github.com/bbbq0/ModalForge/releases/tag/v1.1.0) · [Example scenes](examples/) · [Build from source](#build-and-check)
+**[Download for Windows x64](https://github.com/bbbq0/ModalForge/releases/latest/download/ModalForge-Windows-x64.zip)** · [What’s new in 1.1](https://github.com/bbbq0/ModalForge/releases/tag/v1.1.1) · [Example scenes](examples/) · [Build from source](#build-and-check)
 
 ## Hear the workshop
 
 **Unmute the player and use stereo headphones.** The narrator pauses so you can hear each simulation. The slides and marble roll play at their normal app levels.
 
-https://github.com/user-attachments/assets/115fba59-2ffd-4719-88af-bceb8a05e337
+https://github.com/user-attachments/assets/d3dbe6dd-859a-40f0-8e0b-a22b854ef831
 
-[Download the 1080p demo](https://github.com/bbbq0/ModalForge/releases/download/v1.1.0/ModalForge-portrait.mp4) · [720p copy](docs/gallery/ModalForge-portrait.mp4) · [English captions](docs/gallery/ModalForge-portrait.srt) · [Listening guide](demo/README.md)
+[Download the 1080p demo](https://github.com/bbbq0/ModalForge/releases/download/v1.1.1/ModalForge-portrait.mp4) · [720p copy](docs/gallery/ModalForge-portrait.mp4) · [English captions](docs/gallery/ModalForge-portrait.srt) · [Listening guide](demo/README.md)
 
 <details>
 <summary>Find a sound in the 1 min 44 s demo</summary>

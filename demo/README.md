@@ -2,9 +2,9 @@
 
 **Unmute the player for the stereo demo.**
 
-https://github.com/user-attachments/assets/115fba59-2ffd-4719-88af-bceb8a05e337
+https://github.com/user-attachments/assets/d3dbe6dd-859a-40f0-8e0b-a22b854ef831
 
-[Download the 1080p demo](https://github.com/bbbq0/ModalForge/releases/download/v1.1.0/ModalForge-portrait.mp4) · [720p copy](../docs/gallery/ModalForge-portrait.mp4) · [English transcript and timings](../docs/gallery/ModalForge-portrait.srt)
+[Download the 1080p demo](https://github.com/bbbq0/ModalForge/releases/download/v1.1.1/ModalForge-portrait.mp4) · [720p copy](../docs/gallery/ModalForge-portrait.mp4) · [English transcript and timings](../docs/gallery/ModalForge-portrait.srt)
 
 Use headphones with stereo enabled. Start at a comfortable level. Leave the volume alone through each comparison. The captions identify the controls you can use in the workshop. The camera, timing graphics and large switches are arranged for this film.
 
@@ -20,7 +20,7 @@ Use headphones with stereo enabled. Start at a comfortable level. Leave the volu
 | 1:00 | Wood and aluminum collide in the air. Hear each version twice, then just the extra pressure transient. | In **examples/impact-pair.scene**, press **U** and **R** to compare two replays. |
 | 1:11 | The listener travels through a 90° arc. The bronze gong moves from the right ear to the left and back. | Use the left and right arrow keys with headphones enabled. |
 | 1:28 | A single suspended C5 key sounds dry, then in a small castle chamber and a large cave. | Open **examples/cave-return.scene**. Use **T** for reflections, **L** for walls and **B** for size. |
-| 1:38 | All eight suspended bars play from C5 through C6 in the small chamber. Each label lights up at the strike. | Run **Xylophone.cmd**, select the 4.2 m room with **B**, then press **R** to replay. |
+| 1:38 | All eight suspended bars play from C5 through C6 in the small chamber. Each label lights up at the strike. The labels fade as the final note rings out. | Run **Xylophone.cmd**, select the 4.2 m room with **B**, then press **R** to replay. |
 
 ## Audio and picture
 
